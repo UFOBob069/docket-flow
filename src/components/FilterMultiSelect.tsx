@@ -11,12 +11,14 @@ export function FilterMultiSelect({
   selectedIds,
   onChange,
   placeholder = "Select...",
+  compact = false,
 }: {
   label: string;
   options: FilterOption[];
   selectedIds: string[];
   onChange: (ids: string[]) => void;
   placeholder?: string;
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -46,11 +48,13 @@ export function FilterMultiSelect({
 
   return (
     <div ref={wrapRef}>
-      <Label>{label}</Label>
+      <Label className={compact ? "text-xs" : undefined}>{label}</Label>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="mt-1.5 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border bg-white px-3 py-2 text-left text-sm shadow-sm transition hover:border-primary/40"
+        className={`mt-1 flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-white px-2.5 text-left text-sm shadow-sm transition hover:border-primary/40 ${
+          compact ? "min-h-9 py-1.5" : "min-h-11 rounded-xl px-3 py-2"
+        }`}
       >
         <div className="flex min-w-0 flex-1 flex-wrap gap-1">
           {selected.length === 0 ? (
@@ -69,14 +73,14 @@ export function FilterMultiSelect({
         <span className="text-xs text-text-dim">{open ? "▲" : "▼"}</span>
       </button>
       {open && (
-        <div className="relative z-40 mt-2 rounded-xl border border-border bg-white p-2 shadow-xl">
+        <div className="relative z-40 mt-1.5 rounded-xl border border-border bg-white p-2 shadow-xl">
           <Input
             className="mb-2"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`Search ${label.toLowerCase()}...`}
           />
-          <div className="max-h-56 overflow-y-auto">
+          <div className="max-h-44 overflow-y-auto">
             {filtered.map((o) => (
               <label
                 key={o.id}

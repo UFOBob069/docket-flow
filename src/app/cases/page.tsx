@@ -694,11 +694,11 @@ export default function CasesListPage() {
           aria-label="Close filters"
         />
         <aside
-          className={`absolute right-0 top-0 h-full w-[min(92vw,400px)] border-l border-border bg-white p-4 shadow-2xl transition-transform duration-300 ${
+          className={`absolute right-0 top-0 flex h-full w-[min(92vw,400px)] flex-col border-l border-border bg-white shadow-2xl transition-transform duration-300 ${
             showFiltersDrawer ? "translate-x-0" : "translate-x-full"
           }`}
         >
-          <div className="mb-3 flex items-center justify-between">
+          <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
             <h3 className="text-lg font-semibold text-text">Filters</h3>
             <button
               type="button"
@@ -708,91 +708,134 @@ export default function CasesListPage() {
               Clear all
             </button>
           </div>
-          <div className="space-y-4">
-            <div>
-              <Label>Pipeline status</Label>
-              <p className="mt-0.5 text-xs text-text-muted">
-                Active/closed from Case Tracker — disbursed or Disengaged/Terminated/Referred stage.
-              </p>
-              <div
-                className="mt-1.5 flex rounded-xl border border-border bg-surface-alt p-1"
-                role="group"
-                aria-label="Pipeline status"
-              >
-                {CASE_STATUS_FILTER_OPTIONS.map(({ value, label }) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={statusFilter === value}
-                    onClick={() => setStatusFilter(value)}
-                    className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                      statusFilter === value
-                        ? "bg-white text-text shadow-sm"
-                        : "text-text-muted hover:text-text"
-                    }`}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
+            <div className="space-y-4">
+              <section className="space-y-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                  Case
+                </p>
+                <div>
+                  <Label className="text-xs">Pipeline status</Label>
+                  <div
+                    className="mt-1 flex rounded-lg border border-border bg-surface-alt p-0.5"
+                    role="group"
+                    aria-label="Pipeline status"
                   >
-                    {label}
+                    {CASE_STATUS_FILTER_OPTIONS.map(({ value, label }) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={statusFilter === value}
+                        onClick={() => setStatusFilter(value)}
+                        className={`flex-1 rounded-md px-2.5 py-1.5 text-sm font-medium transition ${
+                          statusFilter === value
+                            ? "bg-white text-text shadow-sm"
+                            : "text-text-muted hover:text-text"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <FilterMultiSelect
+                  compact
+                  label="Case stage"
+                  options={CASE_STAGE_FILTER_OPTIONS}
+                  selectedIds={stageFilters}
+                  onChange={setStageFilters}
+                  placeholder="Select stages"
+                />
+              </section>
+
+              <section className="space-y-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                  People
+                </p>
+                <FilterMultiSelect
+                  compact
+                  label="Attorneys"
+                  options={attorneyOptions}
+                  selectedIds={attorneyFilterIds}
+                  onChange={setAttorneyFilterIds}
+                  placeholder="Select attorneys"
+                />
+                <FilterMultiSelect
+                  compact
+                  label="Paralegals"
+                  options={paralegalOptions}
+                  selectedIds={paralegalFilterIds}
+                  onChange={setParalegalFilterIds}
+                  placeholder="Select paralegals"
+                />
+                <FilterMultiSelect
+                  compact
+                  label="Legal assistants"
+                  options={legalAssistantOptions}
+                  selectedIds={legalAssistantFilterIds}
+                  onChange={setLegalAssistantFilterIds}
+                  placeholder="Select legal assistants"
+                />
+                <div>
+                  <Label className="text-xs">Missing assignments</Label>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {MISSING_ASSIGNMENT_FILTER_OPTIONS.map((opt) => {
+                      const on = missingAssignmentFilters.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() =>
+                            setMissingAssignmentFilters((prev) =>
+                              on ? prev.filter((x) => x !== opt.id) : [...prev, opt.id]
+                            )
+                          }
+                          className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                            on
+                              ? "border-primary bg-primary/10 text-primary"
+                              : "border-border bg-white text-text-muted hover:border-primary/40 hover:text-text"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+
+              <section className="space-y-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                  Events
+                </p>
+                <FilterMultiSelect
+                  compact
+                  label="Event types"
+                  options={eventKindCheckboxOptions}
+                  selectedIds={eventKindFilters}
+                  onChange={(ids) => setEventKindFilters(ids as EventKind[])}
+                  placeholder="Select event types"
+                />
+                <div>
+                  <Label className="text-xs">Event date range</Label>
+                  <button
+                    type="button"
+                    onClick={() => setShowDateModal(true)}
+                    className="mt-1 w-full rounded-lg border border-border bg-white px-2.5 py-1.5 text-left text-sm shadow-sm transition hover:border-primary/40"
+                  >
+                    {useEventDateFilter
+                      ? formatRangePill(timelineStart, timelineEnd)
+                      : "All dates — tap to filter"}
                   </button>
-                ))}
-              </div>
+                </div>
+              </section>
             </div>
-            <FilterMultiSelect
-              label="Case stage"
-              options={CASE_STAGE_FILTER_OPTIONS}
-              selectedIds={stageFilters}
-              onChange={setStageFilters}
-              placeholder="Select stages"
-            />
-            <FilterMultiSelect
-              label="Attorneys"
-              options={attorneyOptions}
-              selectedIds={attorneyFilterIds}
-              onChange={setAttorneyFilterIds}
-              placeholder="Select attorneys"
-            />
-            <FilterMultiSelect
-              label="Paralegals"
-              options={paralegalOptions}
-              selectedIds={paralegalFilterIds}
-              onChange={setParalegalFilterIds}
-              placeholder="Select paralegals"
-            />
-            <FilterMultiSelect
-              label="Legal assistants"
-              options={legalAssistantOptions}
-              selectedIds={legalAssistantFilterIds}
-              onChange={setLegalAssistantFilterIds}
-              placeholder="Select legal assistants"
-            />
-            <FilterMultiSelect
-              label="Missing assignments"
-              options={MISSING_ASSIGNMENT_FILTER_OPTIONS}
-              selectedIds={missingAssignmentFilters}
-              onChange={(ids) => setMissingAssignmentFilters(ids as MissingAssignmentFilter[])}
-              placeholder="No attorney / no paralegal"
-            />
-            <FilterMultiSelect
-              label="Event types"
-              options={eventKindCheckboxOptions}
-              selectedIds={eventKindFilters}
-              onChange={(ids) => setEventKindFilters(ids as EventKind[])}
-              placeholder="Select event types"
-            />
-            <div>
-              <Label>Event date range</Label>
-              <button
-                type="button"
-                onClick={() => setShowDateModal(true)}
-                className="mt-1.5 w-full rounded-xl border border-border bg-white px-3 py-2 text-left text-sm shadow-sm transition hover:border-primary/40"
-              >
-                {useEventDateFilter ? formatRangePill(timelineStart, timelineEnd) : "All dates — tap to filter"}
-              </button>
-            </div>
-            <div className="pt-2">
-              <Button type="button" className="w-full" onClick={() => setShowFiltersDrawer(false)}>
-                Done
-              </Button>
-            </div>
+          </div>
+          <div className="shrink-0 border-t border-border px-4 py-3">
+            <Button type="button" className="w-full" onClick={() => setShowFiltersDrawer(false)}>
+              Done
+            </Button>
           </div>
         </aside>
       </div>
