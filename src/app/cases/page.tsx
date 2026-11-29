@@ -7,7 +7,12 @@ import { addDays, format, parseISO } from "date-fns";
 import { useAuth } from "@/context/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { getBrowserSupabase } from "@/lib/supabase/singleton";
-import { caseMatchesAssignedRole } from "@/lib/case-assigned-filter";
+import {
+  caseMatchesAssignedRole,
+  caseMatchesMissingAssignmentFilters,
+  MISSING_ASSIGNMENT_FILTER_OPTIONS,
+  type MissingAssignmentFilter,
+} from "@/lib/case-assigned-filter";
 import { hasContactRole } from "@/lib/contact-roles";
 import {
   CASE_STAGE_FILTER_OPTIONS,
@@ -117,6 +122,9 @@ export default function CasesListPage() {
   const [attorneyFilterIds, setAttorneyFilterIds] = useState<string[]>([]);
   const [paralegalFilterIds, setParalegalFilterIds] = useState<string[]>([]);
   const [legalAssistantFilterIds, setLegalAssistantFilterIds] = useState<string[]>([]);
+  const [missingAssignmentFilters, setMissingAssignmentFilters] = useState<
+    MissingAssignmentFilter[]
+  >([]);
   const [eventKindFilters, setEventKindFilters] = useState<EventKind[]>([]);
   const [stageFilters, setStageFilters] = useState<string[]>([]);
   const [statusFilter, setStatusFilter] = useState<CaseStatusFilter>("active");
@@ -327,6 +335,9 @@ export default function CasesListPage() {
     list = list.filter((c) =>
       caseMatchesAssignedRole(c, legalAssistantFilterIds, "legal_assistant", contactById)
     );
+    list = list.filter((c) =>
+      caseMatchesMissingAssignmentFilters(c, missingAssignmentFilters, contactById)
+    );
     if (eventKindFilters.length && filterEvents) {
       list = list.filter((c) => {
         const evs = eventsByCaseId.get(c.id) ?? [];
@@ -372,6 +383,7 @@ export default function CasesListPage() {
     attorneyFilterIds,
     paralegalFilterIds,
     legalAssistantFilterIds,
+    missingAssignmentFilters,
     eventKindFilters,
     contactById,
     eventsByCaseId,
@@ -396,6 +408,7 @@ export default function CasesListPage() {
     (attorneyFilterIds.length ? 1 : 0) +
     (paralegalFilterIds.length ? 1 : 0) +
     (legalAssistantFilterIds.length ? 1 : 0) +
+    (missingAssignmentFilters.length ? 1 : 0) +
     (eventKindFilters.length ? 1 : 0) +
     (useEventDateFilter ? 1 : 0);
 
@@ -405,6 +418,7 @@ export default function CasesListPage() {
     setAttorneyFilterIds([]);
     setParalegalFilterIds([]);
     setLegalAssistantFilterIds([]);
+    setMissingAssignmentFilters([]);
     setEventKindFilters([]);
     resetDateFilter();
   }
@@ -417,6 +431,7 @@ export default function CasesListPage() {
       attorneyFilterIds.length ||
       paralegalFilterIds.length ||
       legalAssistantFilterIds.length ||
+      missingAssignmentFilters.length ||
       search.trim() ||
       eventKindFilters.length ||
       useEventDateFilter
@@ -427,6 +442,7 @@ export default function CasesListPage() {
       attorneyFilterIds.length ||
       paralegalFilterIds.length ||
       legalAssistantFilterIds.length ||
+      missingAssignmentFilters.length ||
       search.trim() ||
       eventKindFilters.length ||
       useEventDateFilter
@@ -495,6 +511,7 @@ export default function CasesListPage() {
           attorneyFilterIds.length ||
           paralegalFilterIds.length ||
           legalAssistantFilterIds.length ||
+          missingAssignmentFilters.length ||
           eventKindFilters.length ||
           useEventDateFilter
       ) && (
@@ -546,6 +563,18 @@ export default function CasesListPage() {
               className="rounded-full bg-surface-alt px-2.5 py-1 text-xs text-text"
             >
               {(contactById.get(id)?.name ?? id)} ×
+            </button>
+          ))}
+          {missingAssignmentFilters.map((id) => (
+            <button
+              key={`missing-${id}`}
+              type="button"
+              onClick={() =>
+                setMissingAssignmentFilters((prev) => prev.filter((x) => x !== id))
+              }
+              className="rounded-full bg-surface-alt px-2.5 py-1 text-xs text-text"
+            >
+              {(MISSING_ASSIGNMENT_FILTER_OPTIONS.find((o) => o.id === id)?.label ?? id)} ×
             </button>
           ))}
           {eventKindFilters.map((kind) => (
@@ -734,6 +763,13 @@ export default function CasesListPage() {
               selectedIds={legalAssistantFilterIds}
               onChange={setLegalAssistantFilterIds}
               placeholder="Select legal assistants"
+            />
+            <FilterMultiSelect
+              label="Missing assignments"
+              options={MISSING_ASSIGNMENT_FILTER_OPTIONS}
+              selectedIds={missingAssignmentFilters}
+              onChange={(ids) => setMissingAssignmentFilters(ids as MissingAssignmentFilter[])}
+              placeholder="No attorney / no paralegal"
             />
             <FilterMultiSelect
               label="Event types"
