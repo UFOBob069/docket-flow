@@ -13,6 +13,11 @@ const navLinks = [
   { href: "/", label: "Dashboard", match: (p: string) => p === "/" },
   { href: "/calendar", label: "Calendar", match: (p: string) => p === "/calendar" },
   {
+    href: "/activity",
+    label: "Recently scheduled",
+    match: (p: string) => p.startsWith("/activity"),
+  },
+  {
     href: "/calendar/missing-sync",
     label: "Missing sync",
     match: (p: string) => p.startsWith("/calendar/missing-sync"),

@@ -1042,6 +1042,55 @@ export async function fetchEventsInDateRange(
 }
 
 /**
+ * Firm events created in [createdFromMs, createdToMs] (inclusive), newest first.
+ * Used by /activity "Recently scheduled" (sort by date created, not event date).
+ */
+export async function fetchEventsCreatedBetween(
+  supabase: SupabaseClient,
+  createdFromMs: number,
+  createdToMs: number,
+  opts?: { eventKinds?: string[] }
+): Promise<EventWithCaseRow[]> {
+  const select = `${FIRM_EVENT_LIST_COLUMNS},cases (id, name, client_name, assigned_contact_ids, status)`;
+  const kinds = (opts?.eventKinds ?? []).filter(Boolean);
+  const acc: EventWithCaseRow[] = [];
+  let from = 0;
+
+  for (;;) {
+    let q = supabase
+      .from("case_events")
+      .select(select)
+      .gte("created_at", createdFromMs)
+      .lte("created_at", createdToMs)
+      .or("calendar_origin.is.null,calendar_origin.neq.google_ics_mirror")
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, from + POSTGREST_PAGE_SIZE - 1);
+
+    if (kinds.length === 1) {
+      q = q.eq("event_kind", kinds[0]!);
+    } else if (kinds.length > 1) {
+      q = q.in("event_kind", kinds);
+    }
+
+    const { data, error } = await q;
+    if (error) throw error;
+    const page = (data ?? []) as unknown as Record<string, unknown>[];
+    for (const raw of page) {
+      const row = raw as Record<string, unknown>;
+      const nested = row.cases as Record<string, unknown> | Record<string, unknown>[] | null | undefined;
+      const cRow = Array.isArray(nested) ? nested[0] : nested;
+      if (!cRow) continue;
+      acc.push({ event: eventFromRow(row), case: caseCalendarMetaFromRow(cRow) });
+    }
+    if (page.length < POSTGREST_PAGE_SIZE) break;
+    from += POSTGREST_PAGE_SIZE;
+  }
+
+  return acc;
+}
+
+/**
  * Incomplete/included events from today forward that lack Google sync ids.
  * Used by missing-sync instead of loading the full firm event history.
  */
