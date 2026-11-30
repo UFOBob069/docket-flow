@@ -13,6 +13,12 @@ import {
   type EventWithCaseRow,
 } from "@/lib/supabase/repo";
 import { CALENDAR_TIMEZONE } from "@/lib/event-factory";
+import {
+  isLitigationScheduledEvent,
+  litigationFamilyFromEvent,
+  LITIGATION_FAMILY_LABELS,
+  type LitigationFamily,
+} from "@/lib/litigation-scheduled";
 import { EVENT_KIND_FILTER_OPTIONS, eventKindDisplayLabel } from "@/lib/one-off-events";
 import type { Contact, EventKind } from "@/lib/types";
 import { FilterMultiSelect } from "@/components/FilterMultiSelect";
@@ -21,8 +27,6 @@ import { useHydrated } from "@/hooks/useHydrated";
 import {
   Badge,
   Button,
-  Card,
-  CardBody,
   EmptyState,
   Input,
   Label,
@@ -31,6 +35,7 @@ import {
 } from "@/components/ui";
 
 type CreatedPreset = "today" | "7d" | "30d" | "custom";
+type ScopeFilter = "litigation" | "all";
 
 const CREATED_PRESETS: { value: CreatedPreset; label: string }[] = [
   { value: "today", label: "Today" },
@@ -38,6 +43,17 @@ const CREATED_PRESETS: { value: CreatedPreset; label: string }[] = [
   { value: "30d", label: "Last 30 days" },
   { value: "custom", label: "Custom" },
 ];
+
+const SCOPE_OPTIONS: { value: ScopeFilter; label: string }[] = [
+  { value: "litigation", label: "Litigation (Depo / Mediation / Hearing)" },
+  { value: "all", label: "All events" },
+];
+
+const FAMILY_BADGE: Record<LitigationFamily, "discovery" | "mediation" | "motions"> = {
+  deposition: "discovery",
+  mediation: "mediation",
+  hearing: "motions",
+};
 
 function todayLocalYmd(): string {
   return format(new Date(), "yyyy-MM-dd");
@@ -65,7 +81,6 @@ function formatEventWhen(date: string, startDateTime?: string | null): string {
       const d = new Date(startDateTime);
       if (!Number.isNaN(d.getTime())) {
         return d.toLocaleString(undefined, {
-          weekday: "short",
           month: "short",
           day: "numeric",
           year: "numeric",
@@ -79,7 +94,7 @@ function formatEventWhen(date: string, startDateTime?: string | null): string {
     }
   }
   try {
-    return format(parseISO(date), "EEE, MMM d, yyyy");
+    return format(parseISO(date), "MMM d, yyyy");
   } catch {
     return date;
   }
@@ -87,10 +102,16 @@ function formatEventWhen(date: string, startDateTime?: string | null): string {
 
 function formatCreatedAt(ms: number): string {
   try {
-    return format(new Date(ms), "MMM d, yyyy · h:mm a");
+    return format(new Date(ms), "MMM d · h:mm a");
   } catch {
     return "";
   }
+}
+
+function typeLabel(event: EventWithCaseRow["event"]): string {
+  const family = litigationFamilyFromEvent(event);
+  if (family) return LITIGATION_FAMILY_LABELS[family];
+  return eventKindDisplayLabel(event.eventKind) ?? "Other";
 }
 
 export default function RecentlyScheduledPage() {
@@ -107,6 +128,7 @@ export default function RecentlyScheduledPage() {
     format(subDays(new Date(), 6), "yyyy-MM-dd")
   );
   const [customEnd, setCustomEnd] = useState(() => todayLocalYmd());
+  const [scope, setScope] = useState<ScopeFilter>("litigation");
   const [creatorEmails, setCreatorEmails] = useState<string[]>([]);
   const [eventKindFilters, setEventKindFilters] = useState<EventKind[]>([]);
   const [search, setSearch] = useState("");
@@ -147,11 +169,16 @@ export default function RecentlyScheduledPage() {
     setLoadError(null);
     try {
       const supabase = getBrowserSupabase();
+      // Litigation scope uses title heuristics for other_event rows, so fetch the full window
+      // and filter client-side unless the user picked explicit kinds.
       const list = await fetchEventsCreatedBetween(
         supabase,
         createdRange.fromMs,
         createdRange.toMs,
-        { eventKinds: eventKindFilters }
+        {
+          eventKinds:
+            scope === "all" && eventKindFilters.length ? eventKindFilters : undefined,
+        }
       );
       setRows(list);
     } catch (e) {
@@ -161,7 +188,7 @@ export default function RecentlyScheduledPage() {
     } finally {
       setRefreshing(false);
     }
-  }, [user, supabaseReady, createdRange.fromMs, createdRange.toMs, eventKindFilters]);
+  }, [user, supabaseReady, createdRange.fromMs, createdRange.toMs, scope, eventKindFilters]);
 
   useEffect(() => {
     if (!user || !supabaseReady) return;
@@ -207,7 +234,10 @@ export default function RecentlyScheduledPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const creators = new Set(creatorEmails.map((e) => e.trim().toLowerCase()).filter(Boolean));
+    const kinds = new Set(eventKindFilters);
     return rows.filter(({ event, case: c }) => {
+      if (scope === "litigation" && !isLitigationScheduledEvent(event)) return false;
+      if (kinds.size && (!event.eventKind || !kinds.has(event.eventKind))) return false;
       if (creators.size) {
         const email = event.createdByEmail?.trim().toLowerCase() ?? "";
         if (!creators.has(email)) return false;
@@ -216,7 +246,7 @@ export default function RecentlyScheduledPage() {
       const hay = [
         event.title,
         event.eventKind ?? "",
-        eventKindDisplayLabel(event.eventKind) ?? "",
+        typeLabel(event),
         event.createdByEmail ?? "",
         c.name,
         c.clientName,
@@ -225,7 +255,12 @@ export default function RecentlyScheduledPage() {
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [rows, search, creatorEmails]);
+  }, [rows, search, creatorEmails, scope, eventKindFilters]);
+
+  const litCount = useMemo(
+    () => filtered.filter(({ event }) => isLitigationScheduledEvent(event)).length,
+    [filtered]
+  );
 
   if (!hydrated) return <PageSkeleton />;
 
@@ -240,15 +275,15 @@ export default function RecentlyScheduledPage() {
   if (!user) return null;
 
   return (
-    <PageWrapper>
+    <PageWrapper className="!max-w-[1400px]">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-text lg:text-3xl">
             Recently scheduled
           </h1>
           <p className="mt-1 text-sm text-text-muted">
-            Events sorted by when they were created in DocketFlow — not by the event date on the
-            calendar.
+            Who scheduled what, by date created — default view highlights depositions, mediations,
+            and hearings.
           </p>
         </div>
         <Button variant="secondary" onClick={() => void loadRows()} disabled={refreshing}>
@@ -257,6 +292,34 @@ export default function RecentlyScheduledPage() {
       </div>
 
       <div className="mt-4 space-y-3">
+        <div>
+          <Label className="text-xs">Show</Label>
+          <div
+            className="mt-1 flex flex-wrap gap-1 rounded-lg border border-border bg-surface-alt p-0.5"
+            role="group"
+            aria-label="Event scope"
+          >
+            {SCOPE_OPTIONS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={scope === value}
+                onClick={() => {
+                  setScope(value);
+                  if (value === "litigation") setEventKindFilters([]);
+                }}
+                className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
+                  scope === value
+                    ? "bg-white text-text shadow-sm"
+                    : "text-text-muted hover:text-text"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div>
           <Label className="text-xs">Created</Label>
           <div
@@ -328,8 +391,11 @@ export default function RecentlyScheduledPage() {
             label="Event type"
             options={eventKindOptions}
             selectedIds={eventKindFilters}
-            onChange={(ids) => setEventKindFilters(ids as EventKind[])}
-            placeholder="All types"
+            onChange={(ids) => {
+              setEventKindFilters(ids as EventKind[]);
+              if (ids.length) setScope("all");
+            }}
+            placeholder={scope === "litigation" ? "Litigation kinds (auto)" : "All types"}
           />
           <div>
             <Label className="text-xs">Search</Label>
@@ -351,8 +417,8 @@ export default function RecentlyScheduledPage() {
         ) : (
           <>
             {filtered.length} event{filtered.length !== 1 ? "s" : ""} · {createdRange.label}
-            {creatorEmails.length ? ` · ${creatorEmails.length} creator filter` : ""}
-            {eventKindFilters.length ? ` · ${eventKindFilters.length} type filter` : ""}
+            {scope === "litigation" ? ` · ${litCount} litigation` : ""}
+            {creatorEmails.length ? ` · ${creatorEmails.length} creator` : ""}
           </>
         )}
       </p>
@@ -363,63 +429,90 @@ export default function RecentlyScheduledPage() {
         </p>
       )}
 
-      <div className="mt-4 space-y-2">
+      <div className="mt-4 overflow-x-auto rounded-xl border border-border bg-white shadow-sm">
         {!refreshing && filtered.length === 0 ? (
-          <EmptyState
-            title="No events in this window"
-            description="Try a wider created range, or clear the creator / type filters."
-          />
+          <div className="p-6">
+            <EmptyState
+              title="No events in this window"
+              description={
+                scope === "litigation"
+                  ? "No depositions, mediations, or hearings were scheduled in this range. Switch to All events or widen the dates."
+                  : "Try a wider created range, or clear the creator / type filters."
+              }
+            />
+          </div>
         ) : (
-          filtered.map(({ event, case: c }) => {
-            const kindLabel = eventKindDisplayLabel(event.eventKind);
-            return (
-              <Card key={event.id}>
-                <CardBody className="!px-4 !py-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                          href={`/cases/${c.id}`}
-                          prefetch={false}
-                          className="font-medium text-text hover:text-primary"
-                        >
-                          {event.title}
-                        </Link>
-                        {kindLabel && <Badge>{kindLabel}</Badge>}
-                        {event.completed && <Badge variant="other">Completed</Badge>}
-                      </div>
-                      <p className="mt-0.5 text-sm text-text-muted">
-                        <Link
-                          href={`/cases/${c.id}`}
-                          prefetch={false}
-                          className="text-primary hover:underline"
-                        >
-                          {c.name}
-                        </Link>
-                        {c.clientName && c.clientName !== c.name && (
-                          <span> · {c.clientName}</span>
-                        )}
-                        <span className="text-text-dim"> · Event date </span>
-                        {formatEventWhen(event.date, event.startDateTime)}
-                      </p>
-                    </div>
-                    <div className="text-right text-xs text-text-dim">
-                      <p>
-                        Created by{" "}
-                        <span className="font-medium text-text-secondary">
-                          {creatorLabel(event.createdByEmail)}
-                        </span>
-                      </p>
-                      <p title={formatCreatedAt(event.createdAt)}>
+          <table className="min-w-full border-collapse text-left text-sm">
+            <thead className="sticky top-0 z-10 bg-surface-alt text-xs font-semibold uppercase tracking-wide text-text-muted">
+              <tr>
+                <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Created</th>
+                <th className="whitespace-nowrap px-3 py-2.5 font-semibold">By</th>
+                <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Type</th>
+                <th className="min-w-[14rem] px-3 py-2.5 font-semibold">Event</th>
+                <th className="min-w-[10rem] px-3 py-2.5 font-semibold">Case</th>
+                <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Event date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(({ event, case: c }) => {
+                const family = litigationFamilyFromEvent(event);
+                const lit = family != null;
+                return (
+                  <tr
+                    key={event.id}
+                    className={`border-t border-border/80 ${
+                      lit ? "bg-primary/[0.03]" : "bg-white"
+                    } hover:bg-surface-alt/80`}
+                  >
+                    <td className="whitespace-nowrap px-3 py-2.5 align-top text-text-secondary">
+                      <div className="font-medium text-text">{formatCreatedAt(event.createdAt)}</div>
+                      <div className="text-xs text-text-dim">
                         {formatDistanceToNow(event.createdAt, { addSuffix: true })}
-                      </p>
-                      <p className="text-text-dim">{formatCreatedAt(event.createdAt)}</p>
-                    </div>
-                  </div>
-                </CardBody>
-              </Card>
-            );
-          })
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 align-top font-medium text-text">
+                      {creatorLabel(event.createdByEmail)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 align-top">
+                      {family ? (
+                        <Badge variant={FAMILY_BADGE[family]}>
+                          {LITIGATION_FAMILY_LABELS[family]}
+                        </Badge>
+                      ) : (
+                        <span className="text-text-muted">{typeLabel(event)}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 align-top">
+                      <Link
+                        href={`/cases/${c.id}`}
+                        prefetch={false}
+                        className={`font-medium hover:underline ${
+                          lit ? "text-text" : "text-text-secondary"
+                        }`}
+                      >
+                        {event.title}
+                      </Link>
+                      {event.completed && (
+                        <span className="ml-2 text-xs text-text-dim">Completed</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 align-top">
+                      <Link
+                        href={`/cases/${c.id}`}
+                        prefetch={false}
+                        className="text-primary hover:underline"
+                      >
+                        {c.name}
+                      </Link>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 align-top text-text-secondary">
+                      {formatEventWhen(event.date, event.startDateTime)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         )}
       </div>
     </PageWrapper>
