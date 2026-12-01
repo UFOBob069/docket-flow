@@ -17,6 +17,7 @@ import {
   isLitigationScheduledEvent,
   litigationFamilyFromEvent,
   LITIGATION_FAMILY_LABELS,
+  titleLooksLikeHold,
   type LitigationFamily,
 } from "@/lib/litigation-scheduled";
 import { EVENT_KIND_FILTER_OPTIONS, eventKindDisplayLabel } from "@/lib/one-off-events";
@@ -45,14 +46,15 @@ const CREATED_PRESETS: { value: CreatedPreset; label: string }[] = [
 ];
 
 const SCOPE_OPTIONS: { value: ScopeFilter; label: string }[] = [
-  { value: "litigation", label: "Litigation (Depo / Mediation / Hearing)" },
+  { value: "litigation", label: "Litigation (Depo / Mediation / Hearing / Trial)" },
   { value: "all", label: "All events" },
 ];
 
-const FAMILY_BADGE: Record<LitigationFamily, "discovery" | "mediation" | "motions"> = {
+const FAMILY_BADGE: Record<LitigationFamily, "discovery" | "mediation" | "motions" | "trial"> = {
   deposition: "discovery",
   mediation: "mediation",
   hearing: "motions",
+  trial: "trial",
 };
 
 function todayLocalYmd(): string {
@@ -282,8 +284,8 @@ export default function RecentlyScheduledPage() {
             Recently scheduled
           </h1>
           <p className="mt-1 text-sm text-text-muted">
-            Who scheduled what, by date created — default view highlights depositions, mediations,
-            and hearings.
+            Who scheduled what, by date created. Litigation view is depo / mediation / hearing /
+            trial — reminders, prep, and deadlines are hidden. HOLD rows are shaded.
           </p>
         </div>
         <Button variant="secondary" onClick={() => void loadRows()} disabled={refreshing}>
@@ -436,7 +438,7 @@ export default function RecentlyScheduledPage() {
               title="No events in this window"
               description={
                 scope === "litigation"
-                  ? "No depositions, mediations, or hearings were scheduled in this range. Switch to All events or widen the dates."
+                  ? "No depositions, mediations, hearings, or trials were scheduled in this range (reminders, prep, and deadlines are excluded). Switch to All events or widen the dates."
                   : "Try a wider created range, or clear the creator / type filters."
               }
             />
@@ -457,11 +459,16 @@ export default function RecentlyScheduledPage() {
               {filtered.map(({ event, case: c }) => {
                 const family = litigationFamilyFromEvent(event);
                 const lit = family != null;
+                const hold = titleLooksLikeHold(event.title);
                 return (
                   <tr
                     key={event.id}
                     className={`border-t border-border/80 ${
-                      lit ? "bg-primary/[0.03]" : "bg-white"
+                      hold
+                        ? "bg-amber-50/90"
+                        : lit
+                          ? "bg-primary/[0.03]"
+                          : "bg-white"
                     } hover:bg-surface-alt/80`}
                   >
                     <td className="whitespace-nowrap px-3 py-2.5 align-top text-text-secondary">
@@ -474,20 +481,23 @@ export default function RecentlyScheduledPage() {
                       {creatorLabel(event.createdByEmail)}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5 align-top">
-                      {family ? (
-                        <Badge variant={FAMILY_BADGE[family]}>
-                          {LITIGATION_FAMILY_LABELS[family]}
-                        </Badge>
-                      ) : (
-                        <span className="text-text-muted">{typeLabel(event)}</span>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1">
+                        {hold && <Badge variant="warning">Hold</Badge>}
+                        {family ? (
+                          <Badge variant={FAMILY_BADGE[family]}>
+                            {LITIGATION_FAMILY_LABELS[family]}
+                          </Badge>
+                        ) : (
+                          !hold && <span className="text-text-muted">{typeLabel(event)}</span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-3 py-2.5 align-top">
                       <Link
                         href={`/cases/${c.id}`}
                         prefetch={false}
                         className={`font-medium hover:underline ${
-                          lit ? "text-text" : "text-text-secondary"
+                          hold ? "text-amber-950" : lit ? "text-text" : "text-text-secondary"
                         }`}
                       >
                         {event.title}
