@@ -18,8 +18,15 @@ import { compareEventsBySchedule } from "@/lib/event-schedule";
 import { CALENDAR_TIMEZONE } from "@/lib/event-factory";
 import { caseMatchesAssignedRole } from "@/lib/case-assigned-filter";
 import { hasContactRole } from "@/lib/contact-roles";
+import {
+  isLitigationScheduledEvent,
+  litigationFamilyFromEvent,
+  LITIGATION_FAMILY_LABELS,
+  titleLooksLikeHold,
+  type LitigationFamily,
+} from "@/lib/litigation-scheduled";
 import { EVENT_KIND_FILTER_OPTIONS, eventKindDisplayLabel } from "@/lib/one-off-events";
-import type { CalendarEvent, Case, Contact, EventCategory, EventKind } from "@/lib/types";
+import type { CalendarEvent, Case, Contact, EventKind } from "@/lib/types";
 import { AddCalendarEventModal } from "@/components/AddCalendarEventModal";
 import { FilterMultiSelect } from "@/components/FilterMultiSelect";
 import { MonthlyEventCalendar } from "@/components/MonthlyEventCalendar";
@@ -37,18 +44,22 @@ import {
   Spinner,
 } from "@/components/ui";
 
+type EventScopeFilter = "litigation" | "all";
+
+const SCOPE_OPTIONS: { value: EventScopeFilter; label: string }[] = [
+  { value: "litigation", label: "Litigation events" },
+  { value: "all", label: "All events" },
+];
+
+const FAMILY_BADGE: Record<LitigationFamily, "discovery" | "mediation" | "motions" | "trial"> = {
+  deposition: "discovery",
+  mediation: "mediation",
+  hearing: "motions",
+  trial: "trial",
+};
+
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
-}
-
-function categoryBadgeVariant(c: EventCategory) {
-  if (c === "trial") return "trial";
-  if (c === "discovery") return "discovery";
-  if (c === "motions") return "motions";
-  if (c === "pretrial") return "pretrial";
-  if (c === "mediation") return "mediation";
-  if (c === "experts") return "experts";
-  return "other";
 }
 
 function formatWhen(e: CalendarEvent): string {
@@ -77,15 +88,17 @@ function formatWhen(e: CalendarEvent): string {
       /* fall through */
     }
   }
-  return format(parseISO(e.date), "EEEE, MMM d, yyyy");
+  return format(parseISO(e.date), "EEE, MMM d, yyyy");
 }
 
 function eventLastDay(e: CalendarEvent): string {
   return !e.startDateTime && e.deadlineEndDate && e.deadlineEndDate > e.date ? e.deadlineEndDate : e.date;
 }
 
-function eventKindLabel(kind: CalendarEvent["eventKind"]): string | null {
-  return eventKindDisplayLabel(kind);
+function typeLabel(e: CalendarEvent): string {
+  const family = litigationFamilyFromEvent(e);
+  if (family) return LITIGATION_FAMILY_LABELS[family];
+  return eventKindDisplayLabel(e.eventKind) ?? e.category ?? "Other";
 }
 
 const DEFAULT_TIMELINE_SPAN_DAYS = 14;
@@ -114,6 +127,7 @@ export default function CalendarPage() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [search, setSearch] = useState("");
+  const [eventScope, setEventScope] = useState<EventScopeFilter>("litigation");
   const [attorneyFilterIds, setAttorneyFilterIds] = useState<string[]>([]);
   const [paralegalFilterIds, setParalegalFilterIds] = useState<string[]>([]);
   const [legalAssistantFilterIds, setLegalAssistantFilterIds] = useState<string[]>([]);
@@ -225,6 +239,7 @@ export default function CalendarPage() {
       if (!e.included || e.noiseFlag) return false;
       // Past events are usually auto-completed; keep them visible as history, hide completed upcoming ones.
       if (e.completed && eventLastDay(e) >= localToday) return false;
+      if (eventScope === "litigation" && !isLitigationScheduledEvent(e)) return false;
       if (!caseMatchesAssignedRole(c, attorneyFilterIds, "attorney", contactById)) return false;
       if (!caseMatchesAssignedRole(c, paralegalFilterIds, "paralegal", contactById)) return false;
       if (!caseMatchesAssignedRole(c, legalAssistantFilterIds, "legal_assistant", contactById))
@@ -243,6 +258,7 @@ export default function CalendarPage() {
         c.clientName,
         e.deponentOrSubject ?? "",
         e.externalAttendeesText ?? "",
+        typeLabel(e),
       ]
         .join("\n")
         .toLowerCase();
@@ -250,9 +266,19 @@ export default function CalendarPage() {
     });
     list.sort((a, b) => compareEventsBySchedule(a.event, b.event));
     return list;
-  }, [rows, search, attorneyFilterIds, paralegalFilterIds, legalAssistantFilterIds, eventKindFilters, contactById]);
+  }, [
+    rows,
+    search,
+    eventScope,
+    attorneyFilterIds,
+    paralegalFilterIds,
+    legalAssistantFilterIds,
+    eventKindFilters,
+    contactById,
+  ]);
 
   const activeFilterCount =
+    (eventScope !== "litigation" ? 1 : 0) +
     (attorneyFilterIds.length ? 1 : 0) +
     (paralegalFilterIds.length ? 1 : 0) +
     (legalAssistantFilterIds.length ? 1 : 0) +
@@ -273,6 +299,7 @@ export default function CalendarPage() {
   );
 
   function clearAllFilters() {
+    setEventScope("litigation");
     setAttorneyFilterIds([]);
     setParalegalFilterIds([]);
     setLegalAssistantFilterIds([]);
@@ -305,7 +332,7 @@ export default function CalendarPage() {
   if (!user) return null;
 
   return (
-    <PageWrapper>
+    <PageWrapper className="!max-w-[1400px]">
       <h1 className="text-2xl font-semibold tracking-tight text-text lg:text-3xl">Calendar</h1>
       <p className="mt-1 text-sm text-text-muted">
         {viewMode === "month" ? (
@@ -329,6 +356,12 @@ export default function CalendarPage() {
               ({timelineDayCount} day{timelineDayCount !== 1 ? "s" : ""})
             </span>
           </>
+        )}
+        {eventScope === "litigation" && (
+          <span className="text-text-dim">
+            {" "}
+            · Litigation = depo / mediation / hearing / trial (no reminder, prep, or deadline)
+          </span>
         )}
       </p>
 
@@ -363,39 +396,75 @@ export default function CalendarPage() {
         </Link>
       </div>
 
-      <div className="mt-3 inline-flex rounded-lg border border-border bg-surface-alt p-0.5">
-        <button
-          type="button"
-          onClick={() => setViewMode("timeline")}
-          className={`rounded-md px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
-            viewMode === "timeline"
-              ? "bg-primary text-white shadow-sm"
-              : "text-text-muted hover:text-text"
-          }`}
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <div
+          className="inline-flex rounded-lg border border-border bg-surface-alt p-0.5"
+          role="group"
+          aria-label="Event scope"
         >
-          Timeline
-        </button>
-        <button
-          type="button"
-          onClick={() => setViewMode("month")}
-          className={`rounded-md px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
-            viewMode === "month"
-              ? "bg-primary text-white shadow-sm"
-              : "text-text-muted hover:text-text"
-          }`}
-        >
-          Month
-        </button>
+          {SCOPE_OPTIONS.map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={eventScope === value}
+              onClick={() => {
+                setEventScope(value);
+                if (value === "litigation") setEventKindFilters([]);
+              }}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
+                eventScope === value
+                  ? "bg-white text-text shadow-sm"
+                  : "text-text-muted hover:text-text"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="inline-flex rounded-lg border border-border bg-surface-alt p-0.5">
+          <button
+            type="button"
+            onClick={() => setViewMode("timeline")}
+            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
+              viewMode === "timeline"
+                ? "bg-primary text-white shadow-sm"
+                : "text-text-muted hover:text-text"
+            }`}
+          >
+            Timeline
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("month")}
+            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
+              viewMode === "month"
+                ? "bg-primary text-white shadow-sm"
+                : "text-text-muted hover:text-text"
+            }`}
+          >
+            Month
+          </button>
+        </div>
       </div>
 
       {Boolean(
-        attorneyFilterIds.length ||
+        eventScope !== "litigation" ||
+          attorneyFilterIds.length ||
           paralegalFilterIds.length ||
           legalAssistantFilterIds.length ||
           eventKindFilters.length ||
           hasCustomDateRange
       ) && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
+          {eventScope !== "litigation" && (
+            <button
+              type="button"
+              onClick={() => setEventScope("litigation")}
+              className="rounded-full bg-surface-alt px-2.5 py-1 text-xs text-text"
+            >
+              All events ×
+            </button>
+          )}
           {attorneyFilterIds.map((id) => (
             <button
               key={`att-${id}`}
@@ -552,11 +621,11 @@ export default function CalendarPage() {
           aria-label="Close filters"
         />
         <aside
-          className={`absolute right-0 top-0 h-full w-[min(92vw,400px)] border-l border-border bg-white p-4 shadow-2xl transition-transform duration-300 ${
+          className={`absolute right-0 top-0 flex h-full w-[min(92vw,400px)] flex-col border-l border-border bg-white shadow-2xl transition-transform duration-300 ${
             showFiltersDrawer ? "translate-x-0" : "translate-x-full"
           }`}
         >
-          <div className="mb-3 flex items-center justify-between">
+          <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
             <h3 className="text-lg font-semibold text-text">Filters</h3>
             <button
               type="button"
@@ -566,8 +635,40 @@ export default function CalendarPage() {
               Clear all
             </button>
           </div>
-          <div className="space-y-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3">
+            <div>
+              <Label className="text-xs">Show</Label>
+              <div
+                className="mt-1 flex rounded-lg border border-border bg-surface-alt p-0.5"
+                role="group"
+                aria-label="Event scope"
+              >
+                {SCOPE_OPTIONS.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={eventScope === value}
+                    onClick={() => {
+                      setEventScope(value);
+                      if (value === "litigation") setEventKindFilters([]);
+                    }}
+                    className={`flex-1 rounded-md px-2.5 py-1.5 text-sm font-medium transition ${
+                      eventScope === value
+                        ? "bg-white text-text shadow-sm"
+                        : "text-text-muted hover:text-text"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-text-muted">
+                Litigation = depo / mediation / hearing / trial. Reminder, prep, and deadline titles
+                are hidden.
+              </p>
+            </div>
             <FilterMultiSelect
+              compact
               label="Attorneys"
               options={attorneyOptions}
               selectedIds={attorneyFilterIds}
@@ -575,6 +676,7 @@ export default function CalendarPage() {
               placeholder="Select attorneys"
             />
             <FilterMultiSelect
+              compact
               label="Paralegals"
               options={paralegalOptions}
               selectedIds={paralegalFilterIds}
@@ -582,6 +684,7 @@ export default function CalendarPage() {
               placeholder="Select paralegals"
             />
             <FilterMultiSelect
+              compact
               label="Legal assistants"
               options={legalAssistantOptions}
               selectedIds={legalAssistantFilterIds}
@@ -589,27 +692,33 @@ export default function CalendarPage() {
               placeholder="Select legal assistants"
             />
             <FilterMultiSelect
+              compact
               label="Event types"
               options={eventKindCheckboxOptions}
               selectedIds={eventKindFilters}
-              onChange={(ids) => setEventKindFilters(ids as EventKind[])}
-              placeholder="Select event types"
+              onChange={(ids) => {
+                setEventKindFilters(ids as EventKind[]);
+                if (ids.length) setEventScope("all");
+              }}
+              placeholder={
+                eventScope === "litigation" ? "Litigation kinds (auto)" : "Select event types"
+              }
             />
             <div>
-              <Label>Date range</Label>
+              <Label className="text-xs">Date range</Label>
               <button
                 type="button"
                 onClick={() => setShowDateModal(true)}
-                className="mt-1.5 w-full rounded-xl border border-border bg-white px-3 py-2 text-left text-sm shadow-sm transition hover:border-primary/40"
+                className="mt-1 w-full rounded-lg border border-border bg-white px-2.5 py-1.5 text-left text-sm shadow-sm transition hover:border-primary/40"
               >
                 {formatRangePill(timelineStart, timelineEnd)}
               </button>
             </div>
-            <div className="pt-2">
-              <Button type="button" className="w-full" onClick={() => setShowFiltersDrawer(false)}>
-                Done
-              </Button>
-            </div>
+          </div>
+          <div className="shrink-0 border-t border-border px-4 py-3">
+            <Button type="button" className="w-full" onClick={() => setShowFiltersDrawer(false)}>
+              Done
+            </Button>
           </div>
         </aside>
       </div>
@@ -627,94 +736,135 @@ export default function CalendarPage() {
         </div>
       )}
 
+      <p className="mt-4 text-sm text-text-muted">
+        {filteredSorted.length} event{filteredSorted.length !== 1 ? "s" : ""}
+        {eventScope === "litigation" ? " · litigation" : ""}
+        {viewMode === "timeline" ? " in this window" : " in this month"}
+      </p>
+
       {viewMode === "month" ? (
-        <div className="mt-6">
+        <div className="mt-4">
           <MonthlyEventCalendar month={monthCursor} chips={monthChips} onMonthChange={setMonthCursor} />
         </div>
-      ) : (
-        <div className="mt-6 max-h-[min(70vh,720px)] space-y-3 overflow-y-auto pr-1">
-          {filteredSorted.map(({ event: e, case: c }) => {
-            const assign = c.assignedContactIds;
-            const att = assign[0] ? contactById.get(assign[0]) : undefined;
-            const par = assign[1] ? contactById.get(assign[1]) : undefined;
-            const kind = eventKindLabel(e.eventKind);
-            return (
-              <Link key={`${c.id}-${e.id}`} href={`/cases/${c.id}`} prefetch={false}>
-                <Card className={`transition-shadow hover:shadow-md ${e.completed ? "opacity-70" : ""}`}>
-                  <CardBody className="py-4!">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-base font-semibold text-text">{e.title}</h2>
-                          <Badge variant={categoryBadgeVariant(e.category)}>{e.category}</Badge>
-                          {e.completed && (
-                            <span className="rounded-md bg-surface-alt px-2 py-0.5 text-xs font-medium text-text-muted">
-                              Completed
-                            </span>
-                          )}
-                          {isGoogleIcsMirrorEvent(e) && (
-                            <span className="rounded-md bg-surface-alt px-2 py-0.5 text-xs font-medium text-text-secondary">
-                              Originally from Google
-                            </span>
-                          )}
-                          {kind && (
-                            <span className="rounded-md bg-surface-alt px-2 py-0.5 text-xs font-medium text-text-secondary">
-                              {kind}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-sm text-text-muted">
-                          <span className="font-medium text-text-secondary">{c.name}</span>
-                          {c.clientName && c.clientName !== c.name && (
-                            <span> · {c.clientName}</span>
-                          )}
-                        </p>
-                        {(e.description || e.deponentOrSubject) && (
-                          <p className="line-clamp-2 text-xs text-text-dim">
-                            {e.deponentOrSubject && (
-                              <span className="font-medium text-text-muted">{e.deponentOrSubject} — </span>
-                            )}
-                            {e.description}
-                          </p>
-                        )}
-                        {e.zoomLink?.trim() && (
-                          <p className="text-xs font-semibold text-primary">
-                            <span className="text-text-muted font-normal">Join: </span>
-                            <span className="break-all">{e.zoomLink.trim()}</span>
-                          </p>
+      ) : !refreshing && filteredSorted.length === 0 && !loadError ? null : (
+        <div className="mt-4 overflow-x-auto rounded-xl border border-border bg-white shadow-sm">
+          <table className="min-w-full border-collapse text-left text-sm">
+            <thead className="sticky top-0 z-10 bg-surface-alt text-xs font-semibold uppercase tracking-wide text-text-muted">
+              <tr>
+                <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Event date</th>
+                <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Type</th>
+                <th className="min-w-[14rem] px-3 py-2.5 font-semibold">Event</th>
+                <th className="min-w-[10rem] px-3 py-2.5 font-semibold">Case</th>
+                <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Attorney</th>
+                <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Paralegal</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredSorted.map(({ event: e, case: c }) => {
+                const assign = c.assignedContactIds;
+                const att = assign[0] ? contactById.get(assign[0]) : undefined;
+                const par = assign[1] ? contactById.get(assign[1]) : undefined;
+                const family = litigationFamilyFromEvent(e);
+                const hold = titleLooksLikeHold(e.title);
+                const lit = family != null;
+                return (
+                  <tr
+                    key={`${c.id}-${e.id}`}
+                    className={`border-t border-border/80 ${
+                      hold
+                        ? "bg-amber-50/90"
+                        : lit
+                          ? "bg-primary/[0.03]"
+                          : "bg-white"
+                    } ${e.completed ? "opacity-70" : ""} hover:bg-surface-alt/80`}
+                  >
+                    <td className="whitespace-nowrap px-3 py-2.5 align-top font-medium tabular-nums text-text">
+                      {formatWhen(e)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 align-top">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {hold && <Badge variant="warning">Hold</Badge>}
+                        {family ? (
+                          <Badge variant={FAMILY_BADGE[family]}>
+                            {LITIGATION_FAMILY_LABELS[family]}
+                          </Badge>
+                        ) : (
+                          !hold && <span className="text-text-muted">{typeLabel(e)}</span>
                         )}
                       </div>
-                      <div className="shrink-0 text-right text-sm">
-                        <p className="font-medium tabular-nums text-text">{formatWhen(e)}</p>
-                        <p className="mt-1 text-xs text-text-muted">
-                          {att?.name ?? "—"}
-                          <span className="text-text-dim"> · </span>
-                          {par?.name ?? "—"}
-                        </p>
-                      </div>
-                    </div>
-                  </CardBody>
-                </Card>
-              </Link>
-            );
-          })}
+                    </td>
+                    <td className="px-3 py-2.5 align-top">
+                      <Link
+                        href={`/cases/${c.id}`}
+                        prefetch={false}
+                        className={`font-medium hover:underline ${
+                          hold ? "text-amber-950" : "text-text"
+                        }`}
+                      >
+                        {e.title}
+                      </Link>
+                      {e.completed && (
+                        <span className="ml-2 text-xs text-text-dim">Completed</span>
+                      )}
+                      {isGoogleIcsMirrorEvent(e) && (
+                        <div className="mt-0.5 text-xs text-text-dim">Originally from Google</div>
+                      )}
+                      {e.zoomLink?.trim() && (
+                        <div className="mt-0.5 truncate text-xs text-primary">{e.zoomLink.trim()}</div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 align-top">
+                      <Link
+                        href={`/cases/${c.id}`}
+                        prefetch={false}
+                        className="text-primary hover:underline"
+                      >
+                        {c.name}
+                      </Link>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 align-top text-text-secondary">
+                      {att?.name ?? "—"}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 align-top text-text-secondary">
+                      {par?.name ?? "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
 
       {!refreshing && filteredSorted.length === 0 && !loadError && (
         <div className="mt-8">
           <EmptyState
-            title={viewMode === "month" ? "No events this month" : "No events in this range"}
-            description={
+            title={
               viewMode === "month"
-                ? "Try another month, clear filters, or add deadlines from a case."
-                : "Adjust filters, widen the date range, or add deadlines from a case."
+                ? "No events this month"
+                : eventScope === "litigation"
+                  ? "No litigation events in this range"
+                  : "No events in this range"
+            }
+            description={
+              eventScope === "litigation"
+                ? "No depositions, mediations, hearings, or trials in this window (reminders, prep, and deadlines are excluded). Switch to All events or widen the dates."
+                : viewMode === "month"
+                  ? "Try another month, clear filters, or add deadlines from a case."
+                  : "Adjust filters, widen the date range, or add deadlines from a case."
             }
             action={
               viewMode === "timeline" ? (
-                <Button variant="secondary" onClick={resetTimelineToDefault}>
-                  Reset date range
-                </Button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {eventScope === "litigation" && (
+                    <Button variant="secondary" onClick={() => setEventScope("all")}>
+                      Show all events
+                    </Button>
+                  )}
+                  <Button variant="secondary" onClick={resetTimelineToDefault}>
+                    Reset date range
+                  </Button>
+                </div>
               ) : (
                 <Button variant="secondary" onClick={() => setMonthCursor(format(new Date(), "yyyy-MM"))}>
                   Jump to current month
@@ -724,13 +874,6 @@ export default function CalendarPage() {
           />
         </div>
       )}
-
-      <div className="mt-8 border-t border-border pt-6">
-        <p className="text-sm text-text-muted">
-          {filteredSorted.length} event{filteredSorted.length !== 1 ? "s" : ""} match your filters
-          {viewMode === "timeline" ? " in this window." : " in this month."}
-        </p>
-      </div>
 
       {user && (
         <AddCalendarEventModal
