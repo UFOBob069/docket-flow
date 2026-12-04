@@ -1,5 +1,6 @@
 import { buildCalendarBatches, hasGoogleCalendarSync } from "@/lib/calendar-payload";
 import { postCalendarSync } from "@/lib/calendar-client";
+import { isValidCalendarEmail } from "@/lib/calendar-global-recipients";
 import { isGoogleIcsMirrorEvent } from "@/lib/calendar-event-origin";
 import {
   calendarDeletePayload,
@@ -39,8 +40,8 @@ export function attendeeEmailsForCase(caseRecord: Case, contacts: Contact[]): st
   return Array.from(
     new Set(
       assigned
-        .map((id) => contacts.find((c) => c.id === id)?.email)
-        .filter((e): e is string => Boolean(e?.trim()))
+        .map((id) => contacts.find((c) => c.id === id)?.email?.trim().toLowerCase() ?? "")
+        .filter((e) => isValidCalendarEmail(e))
     )
   );
 }

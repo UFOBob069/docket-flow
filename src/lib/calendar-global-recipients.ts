@@ -1,14 +1,25 @@
 import { createClient } from "@supabase/supabase-js";
 import { supabasePublishableKey, supabaseUrl } from "@/lib/supabase/env";
 
-/** Dedupe + normalize emails for calendar recipient lists. */
-export function mergeAttendeeEmailLists(...lists: string[][]): string[] {
-  return Array.from(
-    new Set(lists.flat().map((e) => e.trim().toLowerCase()).filter(Boolean))
-  );
+const ONE_OFF_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Loose check before sending addresses to Google Calendar (rejects placeholders like "referred"). */
+export function isValidCalendarEmail(email: string | null | undefined): boolean {
+  const e = email?.trim().toLowerCase() ?? "";
+  return Boolean(e) && ONE_OFF_EMAIL_RE.test(e);
 }
 
-const ONE_OFF_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** Dedupe + normalize emails for calendar recipient lists; drops invalid placeholders. */
+export function mergeAttendeeEmailLists(...lists: string[][]): string[] {
+  return Array.from(
+    new Set(
+      lists
+        .flat()
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => isValidCalendarEmail(e))
+    )
+  );
+}
 
 /**
  * Split comma / semicolon / newline–separated addresses and validate loosely.
@@ -24,7 +35,7 @@ export function parseOneOffInviteEmails(raw: string):
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
   const uniq = Array.from(new Set(tokens));
-  const bad = uniq.find((e) => !ONE_OFF_EMAIL_RE.test(e));
+  const bad = uniq.find((e) => !isValidCalendarEmail(e));
   if (bad) {
     return { ok: false, error: `Invalid email address: ${bad}` };
   }
@@ -58,7 +69,7 @@ export async function fetchAllFirmEventsContactEmails(
     new Set(
       data
         .map((r) => String((r as { email: string }).email ?? "").trim().toLowerCase())
-        .filter(Boolean)
+        .filter((e) => isValidCalendarEmail(e))
     )
   );
 }

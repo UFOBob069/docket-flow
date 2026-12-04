@@ -45,10 +45,19 @@ import {
 } from "@/components/ui";
 
 type EventScopeFilter = "litigation" | "all";
+type LitigationFamilyFilter = "all" | LitigationFamily;
 
 const SCOPE_OPTIONS: { value: EventScopeFilter; label: string }[] = [
-  { value: "litigation", label: "Litigation events" },
+  { value: "litigation", label: "All litigation" },
   { value: "all", label: "All events" },
+];
+
+const LITIGATION_FAMILY_FILTERS: { value: LitigationFamilyFilter; label: string }[] = [
+  { value: "all", label: "All lit" },
+  { value: "deposition", label: "Depositions" },
+  { value: "mediation", label: "Mediations" },
+  { value: "hearing", label: "Hearings" },
+  { value: "trial", label: "Trials" },
 ];
 
 const FAMILY_BADGE: Record<LitigationFamily, "discovery" | "mediation" | "motions" | "trial"> = {
@@ -128,6 +137,7 @@ export default function CalendarPage() {
 
   const [search, setSearch] = useState("");
   const [eventScope, setEventScope] = useState<EventScopeFilter>("litigation");
+  const [litigationFamilyFilter, setLitigationFamilyFilter] = useState<LitigationFamilyFilter>("all");
   const [attorneyFilterIds, setAttorneyFilterIds] = useState<string[]>([]);
   const [paralegalFilterIds, setParalegalFilterIds] = useState<string[]>([]);
   const [legalAssistantFilterIds, setLegalAssistantFilterIds] = useState<string[]>([]);
@@ -240,6 +250,9 @@ export default function CalendarPage() {
       // Past events are usually auto-completed; keep them visible as history, hide completed upcoming ones.
       if (e.completed && eventLastDay(e) >= localToday) return false;
       if (eventScope === "litigation" && !isLitigationScheduledEvent(e)) return false;
+      if (eventScope === "litigation" && litigationFamilyFilter !== "all") {
+        if (litigationFamilyFromEvent(e) !== litigationFamilyFilter) return false;
+      }
       if (!caseMatchesAssignedRole(c, attorneyFilterIds, "attorney", contactById)) return false;
       if (!caseMatchesAssignedRole(c, paralegalFilterIds, "paralegal", contactById)) return false;
       if (!caseMatchesAssignedRole(c, legalAssistantFilterIds, "legal_assistant", contactById))
@@ -270,6 +283,7 @@ export default function CalendarPage() {
     rows,
     search,
     eventScope,
+    litigationFamilyFilter,
     attorneyFilterIds,
     paralegalFilterIds,
     legalAssistantFilterIds,
@@ -279,6 +293,7 @@ export default function CalendarPage() {
 
   const activeFilterCount =
     (eventScope !== "litigation" ? 1 : 0) +
+    (eventScope === "litigation" && litigationFamilyFilter !== "all" ? 1 : 0) +
     (attorneyFilterIds.length ? 1 : 0) +
     (paralegalFilterIds.length ? 1 : 0) +
     (legalAssistantFilterIds.length ? 1 : 0) +
@@ -300,6 +315,7 @@ export default function CalendarPage() {
 
   function clearAllFilters() {
     setEventScope("litigation");
+    setLitigationFamilyFilter("all");
     setAttorneyFilterIds([]);
     setParalegalFilterIds([]);
     setLegalAssistantFilterIds([]);
@@ -410,6 +426,7 @@ export default function CalendarPage() {
               onClick={() => {
                 setEventScope(value);
                 if (value === "litigation") setEventKindFilters([]);
+                else setLitigationFamilyFilter("all");
               }}
               className={`rounded-md px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
                 eventScope === value
@@ -421,6 +438,29 @@ export default function CalendarPage() {
             </button>
           ))}
         </div>
+        {eventScope === "litigation" ? (
+          <div
+            className="inline-flex flex-wrap rounded-lg border border-border bg-surface-alt p-0.5"
+            role="group"
+            aria-label="Litigation type"
+          >
+            {LITIGATION_FAMILY_FILTERS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={litigationFamilyFilter === value}
+                onClick={() => setLitigationFamilyFilter(value)}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition sm:text-sm ${
+                  litigationFamilyFilter === value
+                    ? "bg-white text-text shadow-sm"
+                    : "text-text-muted hover:text-text"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className="inline-flex rounded-lg border border-border bg-surface-alt p-0.5">
           <button
             type="button"

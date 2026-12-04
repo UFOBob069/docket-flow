@@ -1,14 +1,31 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import { isGoogleIcsMirrorEvent } from "@/lib/calendar-event-origin";
+import { postCalendarSync } from "@/lib/calendar-client";
+import { googleCalendarDescription } from "@/lib/calendar-payload";
+import { caseCalendarInviteContactIds, contactByIdMap } from "@/lib/case-attorneys";
+import { caseDisplayName } from "@/lib/case-display";
+import { mergeAttendeeEmailLists } from "@/lib/calendar-global-recipients";
+import {
+  applyMassRoleReassign,
+  caseHasMassReassignFrom,
+  contactsForMassReassignRole,
+  type MassReassignRole,
+} from "@/lib/mass-reassign";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { getBrowserSupabase } from "@/lib/supabase/singleton";
 import {
   addContact,
   deleteContact,
+  fetchCasesForContact,
+  fetchEventsForCase,
+  logActivity,
   subscribeContacts,
+  updateCase,
   updateContact,
 } from "@/lib/supabase/repo";
 import {
@@ -17,7 +34,7 @@ import {
   hasContactRole,
   withToggledContactRole,
 } from "@/lib/contact-roles";
-import type { Contact, ContactRole, TeamCalendarScope } from "@/lib/types";
+import type { Case, Contact, ContactRole, TeamCalendarScope } from "@/lib/types";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { useHydrated } from "@/hooks/useHydrated";
 import {
@@ -33,6 +50,12 @@ import {
   PageWrapper,
   Select,
 } from "@/components/ui";
+
+const MASS_ROLES: { value: MassReassignRole; label: string }[] = [
+  { value: "attorney", label: "Attorney (main / event)" },
+  { value: "paralegal", label: "Paralegal" },
+  { value: "legal_assistant", label: "Legal assistant" },
+];
 
 const roles: ContactRole[] = CONTACT_CAPABILITY_ROLES;
 
@@ -60,7 +83,7 @@ const calendarScopeLabel: Record<TeamCalendarScope, string> = {
 export default function ContactsPage() {
   const router = useRouter();
   const hydrated = useHydrated();
-  const { user, loading, supabaseReady } = useAuth();
+  const { user, loading, supabaseReady, idToken } = useAuth();
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -69,6 +92,15 @@ export default function ContactsPage() {
   const [teamCalendarScope, setTeamCalendarScope] = useState<TeamCalendarScope>("assigned_cases");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  const [massRole, setMassRole] = useState<MassReassignRole>("legal_assistant");
+  const [massFromId, setMassFromId] = useState("");
+  const [massToId, setMassToId] = useState("");
+  const [massPreview, setMassPreview] = useState<Case[] | null>(null);
+  const [massBusy, setMassBusy] = useState(false);
+  const [massProgress, setMassProgress] = useState<string | null>(null);
+  const [massResult, setMassResult] = useState<string | null>(null);
+  const [massErr, setMassErr] = useState<string | null>(null);
 
   useEffect(() => {
     if (!supabaseReady || loading || !user) return;
@@ -86,7 +118,195 @@ export default function ContactsPage() {
     [contacts]
   );
 
+  const massRoleContacts = useMemo(
+    () => contactsForMassReassignRole(contacts, massRole),
+    [contacts, massRole]
+  );
+
+  const contactById = useMemo(() => contactByIdMap(contacts), [contacts]);
+
+  useEffect(() => {
+    setMassFromId("");
+    setMassToId("");
+    setMassPreview(null);
+    setMassResult(null);
+    setMassErr(null);
+  }, [massRole]);
+
   if (!hydrated) return <PageSkeleton />;
+
+  async function previewMassReassign() {
+    if (!massFromId || !massToId) {
+      setMassErr("Choose both From and To contacts.");
+      return;
+    }
+    if (massFromId === massToId) {
+      setMassErr("From and To must be different people.");
+      return;
+    }
+    setMassErr(null);
+    setMassResult(null);
+    setMassBusy(true);
+    setMassProgress("Finding cases…");
+    try {
+      const supabase = getBrowserSupabase();
+      const cases = await fetchCasesForContact(supabase, massFromId, {
+        activeOnly: true,
+      });
+      const matched = cases
+        .filter((c) => caseHasMassReassignFrom(c, contactById, massRole, massFromId))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      setMassPreview(matched);
+      if (!matched.length) {
+        setMassErr(
+          `No active cases have that person as ${
+            MASS_ROLES.find((r) => r.value === massRole)?.label ?? massRole
+          }.`
+        );
+      }
+    } catch (e) {
+      setMassPreview(null);
+      setMassErr(e instanceof Error ? e.message : "Could not load cases");
+    } finally {
+      setMassBusy(false);
+      setMassProgress(null);
+    }
+  }
+
+  async function runMassReassign() {
+    if (!user || !massFromId || !massToId || !massPreview?.length) return;
+    const fromName = contactById.get(massFromId)?.name ?? "From";
+    const toName = contactById.get(massToId)?.name ?? "To";
+    const roleLabelText = MASS_ROLES.find((r) => r.value === massRole)?.label ?? massRole;
+    if (
+      !window.confirm(
+        `Reassign ${roleLabelText} from ${fromName} → ${toName} on ${massPreview.length} active case${
+          massPreview.length === 1 ? "" : "s"
+        }? Google Calendar invites will be updated on each case.`
+      )
+    ) {
+      return;
+    }
+
+    setMassBusy(true);
+    setMassErr(null);
+    setMassResult(null);
+    const supabase = getBrowserSupabase();
+    let updated = 0;
+    let googleUpdated = 0;
+    let googleFailed = 0;
+    const failures: string[] = [];
+
+    try {
+      for (let i = 0; i < massPreview.length; i++) {
+        const c = massPreview[i]!;
+        setMassProgress(`Updating ${i + 1} / ${massPreview.length}: ${c.name}`);
+        const patch = applyMassRoleReassign(c, contacts, massRole, massFromId, massToId);
+        if (!patch) continue;
+
+        try {
+          await updateCase(supabase, c.id, patch);
+          updated += 1;
+          try {
+            await logActivity(supabase, user.id, {
+              caseId: c.id,
+              caseName: caseDisplayName(c),
+              action: "contacts_reassigned",
+              description: `Mass reassigned ${roleLabelText}: ${fromName} → ${toName}`,
+              userEmail: user.email ?? "",
+            });
+          } catch {
+            /* non-fatal */
+          }
+
+          void fetch(`/api/cases/${encodeURIComponent(c.id)}/sync-case-tracker-topic`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+            },
+            body: JSON.stringify({ caseNumber: c.caseNumber ?? null }),
+          }).catch(() => undefined);
+
+          try {
+            const events = await fetchEventsForCase(supabase, c.id);
+            const withGoogle = events.filter(
+              (ev) =>
+                !isGoogleIcsMirrorEvent(ev) &&
+                !ev.googleHostCalendarId &&
+                (ev.googleEventId ||
+                  (ev.googleCalendarEventIdsByEmail &&
+                    Object.keys(ev.googleCalendarEventIdsByEmail).length > 0))
+            );
+            const attendeeEmails = mergeAttendeeEmailLists(
+              caseCalendarInviteContactIds({
+                assignedContactIds: patch.assignedContactIds,
+                eventAttorneyContactId: patch.eventAttorneyContactId,
+              })
+                .map((id) => contactById.get(id)?.email ?? "")
+                .filter(Boolean),
+              contacts
+                .filter((ct) => ct.teamCalendarScope === "all_firm_events")
+                .map((ct) => ct.email)
+            );
+            if (withGoogle.length && attendeeEmails.length) {
+              const res = await postCalendarSync(
+                {
+                  action: "reconcile_team",
+                  caseName: caseDisplayName(c),
+                  attendeeEmails,
+                  events: withGoogle.map((ev) => ({
+                    title: ev.title,
+                    date: ev.date,
+                    description: googleCalendarDescription(ev),
+                    reminderMinutes: ev.remindersMinutes,
+                    location: ev.zoomLink?.trim() ?? "",
+                    scheduleKind: ev.scheduleKind,
+                    ...(ev.startDateTime ? { startDateTime: ev.startDateTime } : {}),
+                    ...(ev.endDateTime ? { endDateTime: ev.endDateTime } : {}),
+                    ...(!ev.startDateTime
+                      ? { deadlineEndDate: ev.deadlineEndDate ?? null }
+                      : {}),
+                    googleEventId: ev.googleEventId,
+                    googleCalendarEventIdsByEmail: ev.googleCalendarEventIdsByEmail,
+                    ...(ev.googleColorId !== undefined
+                      ? { googleColorId: ev.googleColorId }
+                      : {}),
+                  })),
+                },
+                idToken
+              );
+              if (!res.ok) {
+                googleFailed += 1;
+                failures.push(`${c.name}: Google sync failed`);
+              } else {
+                googleUpdated += 1;
+              }
+            }
+          } catch (e) {
+            googleFailed += 1;
+            failures.push(
+              `${c.name}: ${e instanceof Error ? e.message : "Google sync failed"}`
+            );
+          }
+        } catch (e) {
+          failures.push(`${c.name}: ${e instanceof Error ? e.message : "update failed"}`);
+        }
+      }
+
+      const bits = [
+        `Updated ${updated} active case${updated === 1 ? "" : "s"} (${fromName} → ${toName}).`,
+        `Google updated on ${googleUpdated}.`,
+      ];
+      if (googleFailed) bits.push(`${googleFailed} Google update(s) failed.`);
+      if (failures.length) bits.push(failures.slice(0, 5).join(" · "));
+      setMassResult(bits.join(" "));
+      setMassPreview(null);
+    } finally {
+      setMassBusy(false);
+      setMassProgress(null);
+    }
+  }
 
   async function onAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -354,6 +574,129 @@ export default function ContactsPage() {
           </div>
         </Card>
       )}
+
+      <Card className="mt-10">
+        <CardHeader>
+          <h2 className="text-base font-semibold text-text">Mass reassign</h2>
+          <p className="mt-1 text-sm text-text-muted">
+            Move the attorney, paralegal, or legal assistant seat from one person to another on
+            all of their active cases, and update Google Calendar invites.
+          </p>
+        </CardHeader>
+        <CardBody className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <Label>Role seat</Label>
+              <Select
+                className="mt-1.5"
+                value={massRole}
+                disabled={massBusy}
+                onChange={(e) => setMassRole(e.target.value as MassReassignRole)}
+              >
+                {MASS_ROLES.map((r) => (
+                  <option key={r.value} value={r.value}>
+                    {r.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <Label>From</Label>
+              <Select
+                className="mt-1.5"
+                value={massFromId}
+                disabled={massBusy}
+                onChange={(e) => {
+                  setMassFromId(e.target.value);
+                  setMassPreview(null);
+                  setMassResult(null);
+                }}
+              >
+                <option value="">Select person…</option>
+                {massRoleContacts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <Label>To</Label>
+              <Select
+                className="mt-1.5"
+                value={massToId}
+                disabled={massBusy}
+                onChange={(e) => {
+                  setMassToId(e.target.value);
+                  setMassPreview(null);
+                  setMassResult(null);
+                }}
+              >
+                <option value="">Select person…</option>
+                {massRoleContacts
+                  .filter((c) => c.id !== massFromId)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+              </Select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={massBusy || !massFromId || !massToId}
+              onClick={() => void previewMassReassign()}
+            >
+              Preview cases
+            </Button>
+            <Button
+              type="button"
+              disabled={massBusy || !massPreview?.length}
+              onClick={() => void runMassReassign()}
+            >
+              {massBusy ? "Working…" : `Run reassign${massPreview?.length ? ` (${massPreview.length})` : ""}`}
+            </Button>
+          </div>
+
+          {massProgress && <p className="text-sm text-text-muted">{massProgress}</p>}
+          {massErr && (
+            <div className="rounded-lg border border-danger/20 bg-danger-light px-4 py-2" role="alert">
+              <p className="text-sm text-danger">{massErr}</p>
+            </div>
+          )}
+          {massResult && (
+            <div className="rounded-lg border border-success/20 bg-success-light px-4 py-2">
+              <p className="text-sm text-success">{massResult}</p>
+            </div>
+          )}
+
+          {massPreview && massPreview.length > 0 && (
+            <div className="rounded-xl border border-border bg-surface-alt/40">
+              <p className="border-b border-border px-4 py-2 text-xs font-semibold uppercase tracking-wide text-text-muted">
+                {massPreview.length} case{massPreview.length === 1 ? "" : "s"} will change
+              </p>
+              <ul className="max-h-56 divide-y divide-border overflow-y-auto text-sm">
+                {massPreview.map((c) => (
+                  <li key={c.id} className="flex items-center justify-between gap-3 px-4 py-2">
+                    <Link
+                      href={`/cases/${c.id}`}
+                      prefetch={false}
+                      className="font-medium text-primary hover:underline"
+                    >
+                      {c.name}
+                    </Link>
+                    <span className="text-xs text-text-dim">Active</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </CardBody>
+      </Card>
     </PageWrapper>
   );
 }

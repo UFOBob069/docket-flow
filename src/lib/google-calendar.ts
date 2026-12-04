@@ -1,6 +1,26 @@
 import { google } from "googleapis";
 import { addDays, format, parseISO } from "date-fns";
+import { isValidCalendarEmail } from "@/lib/calendar-global-recipients";
 import { normalizeGoogleCalendarInviteColorId } from "@/lib/google-calendar-invite-colors";
+
+/** Normalize + drop placeholders Google would reject (e.g. contact email "referred"). */
+function sanitizeAttendeeEmails(emails: string[], excludeEmail?: string): string[] {
+  const exclude = excludeEmail?.trim().toLowerCase() ?? "";
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of emails) {
+    const email = raw.trim().toLowerCase();
+    if (!email || email === exclude) continue;
+    if (!isValidCalendarEmail(email)) {
+      console.warn("[calendar] Skipping invalid attendee email:", raw);
+      continue;
+    }
+    if (seen.has(email)) continue;
+    seen.add(email);
+    out.push(email);
+  }
+  return out;
+}
 
 const MAX_REMINDER_MIN = 40320;
 
@@ -121,11 +141,10 @@ export async function queryMeetingOpenSlotStarts(params: {
     throw new Error("Meeting length must be between 5 and 1440 minutes");
   }
 
-  const emails = Array.from(
-    new Set(
-      [...params.attendeeEmails.map((e) => e.trim().toLowerCase()).filter(Boolean), orgLower]
-    )
-  ).slice(0, FREE_BUSY_MAX_ITEMS);
+  const emails = [
+    ...sanitizeAttendeeEmails(params.attendeeEmails, orgLower),
+    orgLower,
+  ].slice(0, FREE_BUSY_MAX_ITEMS);
 
   const auth = getAuthForFreeBusy(organizer);
   const calendar = google.calendar({ version: "v3", auth });
@@ -272,8 +291,11 @@ async function insertCalendarEventOnCalendar(
   const requestBody: Record<string, unknown> = {
     ...buildInsertRequestBody(params),
   };
-  if (opts?.attendeeEmails?.length) {
-    requestBody.attendees = opts.attendeeEmails.map((email) => ({ email }));
+  const guestEmails = opts?.attendeeEmails?.length
+    ? sanitizeAttendeeEmails(opts.attendeeEmails)
+    : [];
+  if (guestEmails.length) {
+    requestBody.attendees = guestEmails.map((email) => ({ email }));
     requestBody.guestsCanModify = false;
     requestBody.guestsCanInviteOthers = false;
     requestBody.guestsCanSeeOtherGuests = true;
@@ -458,9 +480,7 @@ export async function insertGoogleEvent(params: {
     }
     const organizer = getMeetingOrganizerEmail();
     const orgLower = organizer.toLowerCase();
-    const guestEmails = Array.from(
-      new Set(params.attendeeEmails.map((e) => e.toLowerCase()).filter((e) => e !== orgLower))
-    );
+    const guestEmails = sanitizeAttendeeEmails(params.attendeeEmails, orgLower);
     console.log("[calendar] Creating meeting invite as", organizer, "guests:", guestEmails.length);
     const id = await insertCalendarEventOnCalendar(organizer, "primary", payload, {
       sendUpdates: "all",
@@ -472,7 +492,7 @@ export async function insertGoogleEvent(params: {
 
   const defaultUser = getDefaultUser();
   const allRecipients = Array.from(
-    new Set([defaultUser, ...params.attendeeEmails].map((e) => e.toLowerCase()))
+    new Set([defaultUser, ...sanitizeAttendeeEmails(params.attendeeEmails)])
   );
 
   const idsByEmail: Record<string, string> = {};
@@ -645,11 +665,7 @@ export async function reconcileCalendarEventTeam(params: {
       (Object.keys(oldMeetingMap).length === 1 ? Object.values(oldMeetingMap)[0] : undefined);
 
     if (!legacyMultiCopy && meetingEventId) {
-      const guestEmails = Array.from(
-        new Set(
-          params.attendeeEmails.map((e) => e.toLowerCase()).filter((e) => e !== meetingOrgLower)
-        )
-      );
+      const guestEmails = sanitizeAttendeeEmails(params.attendeeEmails, meetingOrgLower);
       const organizer = getMeetingOrganizerEmail();
       try {
         await patchCalendarEventForUser(
@@ -689,7 +705,7 @@ export async function reconcileCalendarEventTeam(params: {
   }
 
   const newRecipients = Array.from(
-    new Set([defaultLower, ...params.attendeeEmails.map((e) => e.toLowerCase())])
+    new Set([defaultLower, ...sanitizeAttendeeEmails(params.attendeeEmails)])
   );
 
   const oldMap: Record<string, string> = {};
