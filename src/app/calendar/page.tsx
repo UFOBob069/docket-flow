@@ -20,6 +20,7 @@ import { caseMatchesAssignedRole } from "@/lib/case-assigned-filter";
 import { hasContactRole } from "@/lib/contact-roles";
 import {
   isLitigationScheduledEvent,
+  nonLitigationLabel,
   litigationFamilyFromEvent,
   LITIGATION_FAMILY_LABELS,
   titleLooksLikeHold,
@@ -105,6 +106,8 @@ function eventLastDay(e: CalendarEvent): string {
 }
 
 function typeLabel(e: CalendarEvent): string {
+  const notLit = nonLitigationLabel(e);
+  if (notLit) return notLit;
   const family = litigationFamilyFromEvent(e);
   if (family) return LITIGATION_FAMILY_LABELS[family];
   return eventKindDisplayLabel(e.eventKind) ?? e.category ?? "Other";
@@ -376,7 +379,8 @@ export default function CalendarPage() {
         {eventScope === "litigation" && (
           <span className="text-text-dim">
             {" "}
-            · Litigation = depo / mediation / hearing / trial (no reminder, prep, or deadline)
+            · Litigation = the actual depo / mediation / hearing / trial (no reminder, prep, deadline,
+            “Announce Ready”, “Complete Mediation”, or pre-trial conference)
           </span>
         )}
       </p>
@@ -703,8 +707,9 @@ export default function CalendarPage() {
                 ))}
               </div>
               <p className="mt-1 text-xs text-text-muted">
-                Litigation = depo / mediation / hearing / trial. Reminder, prep, and deadline titles
-                are hidden.
+                Litigation = the actual depo / mediation / hearing / trial. Reminder, prep, deadline,
+                Announce Ready, Complete Mediation, and pre-trial conference rows are hidden (they
+                show under All events, labeled as not the event).
               </p>
             </div>
             <FilterMultiSelect
@@ -828,6 +833,10 @@ export default function CalendarPage() {
                           <Badge variant={FAMILY_BADGE[family]}>
                             {LITIGATION_FAMILY_LABELS[family]}
                           </Badge>
+                        ) : nonLitigationLabel(e) ? (
+                          <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900">
+                            {typeLabel(e)}
+                          </span>
                         ) : (
                           !hold && <span className="text-text-muted">{typeLabel(e)}</span>
                         )}

@@ -15,6 +15,7 @@ import {
 import { CALENDAR_TIMEZONE } from "@/lib/event-factory";
 import {
   isLitigationScheduledEvent,
+  nonLitigationLabel,
   litigationFamilyFromEvent,
   LITIGATION_FAMILY_LABELS,
   titleLooksLikeHold,
@@ -111,6 +112,8 @@ function formatCreatedAt(ms: number): string {
 }
 
 function typeLabel(event: EventWithCaseRow["event"]): string {
+  const notLit = nonLitigationLabel(event);
+  if (notLit) return notLit;
   const family = litigationFamilyFromEvent(event);
   if (family) return LITIGATION_FAMILY_LABELS[family];
   return eventKindDisplayLabel(event.eventKind) ?? "Other";

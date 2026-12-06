@@ -35,8 +35,47 @@ export function titleLooksLikeHold(title: string | null | undefined): boolean {
   return HOLD_TITLE_RE.test(title?.trim() ?? "");
 }
 
+/** "Announce Ready - … Hearing …" is a notice that we're ready, not the hearing itself. */
+const ANNOUNCE_READY_RE = /\bannounce\s+ready\b/i;
+/** "Complete Mediation" / mediation_completion rows are deadlines to finish it, not the event. */
+const COMPLETE_DEADLINE_RE = /^\s*complete\b/i;
+/** Pre-trial conferences are not a hearing/trial setting for goal credit. */
+const PRETRIAL_RE = /\bpre[-\s]?trial\b/i;
+
+/**
+ * Why a row that mentions a depo/mediation/hearing/trial is NOT the event itself
+ * (short label for the Type column), or null when it can count as a litigation event.
+ */
+export function nonLitigationLabel(ev: {
+  eventKind?: string;
+  title?: string;
+}): string | null {
+  const title = ev.title?.trim() ?? "";
+  if (ANNOUNCE_READY_RE.test(title)) return "Announce ready · not the hearing";
+  if (COMPLETE_DEADLINE_RE.test(title) || /_completion$/.test(ev.eventKind ?? "")) {
+    const kindWord = (ev.eventKind ?? "").replace(/_completion$/, "");
+    const word =
+      /\bmediation\b/i.test(title) || kindWord === "mediation"
+        ? "mediation"
+        : /\bdepos|\bdepo\b/i.test(title) || kindWord.startsWith("depos")
+          ? "deposition"
+          : /\bhearing\b/i.test(title) || kindWord === "hearing"
+            ? "hearing"
+            : "event";
+    return `Deadline · not the ${word}`;
+  }
+  if (PRETRIAL_RE.test(title)) return "Pre-trial conf. · not a lit event";
+  return null;
+}
+
 export function titleExcludedFromLitigationScheduled(title: string | null | undefined): boolean {
-  return TITLE_EXCLUDE_RE.test(title?.trim() ?? "");
+  const t = title?.trim() ?? "";
+  return (
+    TITLE_EXCLUDE_RE.test(t) ||
+    ANNOUNCE_READY_RE.test(t) ||
+    COMPLETE_DEADLINE_RE.test(t) ||
+    PRETRIAL_RE.test(t)
+  );
 }
 
 export function litigationFamilyFromKind(kind: EventKind | undefined): LitigationFamily | null {
@@ -53,7 +92,7 @@ export function litigationFamilyFromEvent(ev: {
   eventKind?: EventKind;
   title?: string;
 }): LitigationFamily | null {
-  if (titleExcludedFromLitigationScheduled(ev.title)) return null;
+  if (titleExcludedFromLitigationScheduled(ev.title) || nonLitigationLabel(ev)) return null;
   const fromKind = litigationFamilyFromKind(ev.eventKind);
   if (fromKind) return fromKind;
   const title = ev.title?.trim() ?? "";
@@ -68,7 +107,7 @@ export function isLitigationScheduledEvent(ev: {
   eventKind?: EventKind;
   title?: string;
 }): boolean {
-  if (titleExcludedFromLitigationScheduled(ev.title)) return false;
+  if (titleExcludedFromLitigationScheduled(ev.title) || nonLitigationLabel(ev)) return false;
   if (ev.eventKind && LITIGATION_SCHEDULED_KINDS.has(ev.eventKind)) return true;
   return litigationFamilyFromEvent(ev) != null;
 }
