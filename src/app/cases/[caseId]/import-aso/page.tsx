@@ -17,6 +17,10 @@ import { caseDisplayName } from "@/lib/case-display";
 import { assignmentContacts, contactAvailableForNewCases } from "@/lib/case-attorneys";
 import { ALL_EVENT_KIND_SELECT_GROUPS, categoryForManualEventKind } from "@/lib/one-off-events";
 import {
+  documentLooksLikeAsoImport,
+  requestCaseTrackerAsoImported,
+} from "@/lib/case-tracker-client";
+import {
   fetchEventsForCase,
   logActivity,
   setEventsForCase,
@@ -427,15 +431,41 @@ export default function ImportAsoPage() {
       setProgressMsg("Finalizing…");
       setProgressPct(98);
       const included = events.filter((e) => e.included).length;
+      const documentName = file?.name ?? "document";
       await logActivity(supabase, user.id, {
         caseId,
         caseName: displayName,
         action: "event_created",
-        description: `Imported ${included} deadline(s) from ${file?.name ?? "document"} (validated import)`,
+        description: `Imported ${included} deadline(s) from ${documentName} (validated import)`,
         userEmail: user.email ?? "",
       });
+
+      // ASO / Agreed Scheduling Order uploads complete open ASO goals in Case Tracker.
+      // Extracted event titles are usually trial/discovery dates — the document name is the signal.
+      let asoCompletedCount = 0;
+      if (documentLooksLikeAsoImport(documentName)) {
+        setProgressMsg("Marking ASO complete in Case Tracker…");
+        const asoResult = await requestCaseTrackerAsoImported({
+          caseId,
+          caseNumber: caseRecord.caseNumber,
+          documentName,
+          importedAt: new Date().toISOString(),
+          actorUserId: user.id,
+          source: "docketflow-import-aso",
+        });
+        if (!asoResult.ok) {
+          console.warn("[import-aso] Case Tracker ASO complete signal failed", asoResult);
+        } else if (!asoResult.skipped) {
+          asoCompletedCount = asoResult.completedCount;
+        }
+      }
+
       setProgressPct(100);
-      setProgressMsg("Done! Redirecting…");
+      setProgressMsg(
+        asoCompletedCount > 0
+          ? `Done — marked ${asoCompletedCount} ASO goal${asoCompletedCount === 1 ? "" : "s"} complete. Redirecting…`
+          : "Done! Redirecting…",
+      );
       router.push(`/cases/${caseId}`);
     } catch (e) {
       let msg = e instanceof Error ? e.message : "Could not import deadlines";
