@@ -141,6 +141,7 @@ export default function CalendarPage() {
   const [search, setSearch] = useState("");
   const [eventScope, setEventScope] = useState<EventScopeFilter>("litigation");
   const [litigationFamilyFilter, setLitigationFamilyFilter] = useState<LitigationFamilyFilter>("all");
+  const [includeHolds, setIncludeHolds] = useState(false);
   const [attorneyFilterIds, setAttorneyFilterIds] = useState<string[]>([]);
   const [paralegalFilterIds, setParalegalFilterIds] = useState<string[]>([]);
   const [legalAssistantFilterIds, setLegalAssistantFilterIds] = useState<string[]>([]);
@@ -256,6 +257,7 @@ export default function CalendarPage() {
       if (eventScope === "litigation" && litigationFamilyFilter !== "all") {
         if (litigationFamilyFromEvent(e) !== litigationFamilyFilter) return false;
       }
+      if (!includeHolds && titleLooksLikeHold(e.title)) return false;
       if (!caseMatchesAssignedRole(c, attorneyFilterIds, "attorney", contactById)) return false;
       if (!caseMatchesAssignedRole(c, paralegalFilterIds, "paralegal", contactById)) return false;
       if (!caseMatchesAssignedRole(c, legalAssistantFilterIds, "legal_assistant", contactById))
@@ -287,6 +289,7 @@ export default function CalendarPage() {
     search,
     eventScope,
     litigationFamilyFilter,
+    includeHolds,
     attorneyFilterIds,
     paralegalFilterIds,
     legalAssistantFilterIds,
@@ -297,6 +300,7 @@ export default function CalendarPage() {
   const activeFilterCount =
     (eventScope !== "litigation" ? 1 : 0) +
     (eventScope === "litigation" && litigationFamilyFilter !== "all" ? 1 : 0) +
+    (includeHolds ? 1 : 0) +
     (attorneyFilterIds.length ? 1 : 0) +
     (paralegalFilterIds.length ? 1 : 0) +
     (legalAssistantFilterIds.length ? 1 : 0) +
@@ -319,6 +323,7 @@ export default function CalendarPage() {
   function clearAllFilters() {
     setEventScope("litigation");
     setLitigationFamilyFilter("all");
+    setIncludeHolds(false);
     setAttorneyFilterIds([]);
     setParalegalFilterIds([]);
     setLegalAssistantFilterIds([]);
@@ -381,6 +386,7 @@ export default function CalendarPage() {
             {" "}
             · Litigation = the actual depo / mediation / hearing / trial (no reminder, prep, deadline,
             “Announce Ready”, “Complete Mediation”, or pre-trial conference)
+            {includeHolds ? "" : " · HOLD events hidden"}
           </span>
         )}
       </p>
@@ -493,6 +499,7 @@ export default function CalendarPage() {
 
       {Boolean(
         eventScope !== "litigation" ||
+          includeHolds ||
           attorneyFilterIds.length ||
           paralegalFilterIds.length ||
           legalAssistantFilterIds.length ||
@@ -507,6 +514,15 @@ export default function CalendarPage() {
               className="rounded-full bg-surface-alt px-2.5 py-1 text-xs text-text"
             >
               All events ×
+            </button>
+          )}
+          {includeHolds && (
+            <button
+              type="button"
+              onClick={() => setIncludeHolds(false)}
+              className="rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-900"
+            >
+              Including holds ×
             </button>
           )}
           {attorneyFilterIds.map((id) => (
@@ -711,6 +727,23 @@ export default function CalendarPage() {
                 Announce Ready, Complete Mediation, and pre-trial conference rows are hidden (they
                 show under All events, labeled as not the event).
               </p>
+            </div>
+            <div>
+              <Label className="text-xs">Holds</Label>
+              <label className="mt-1 flex cursor-pointer items-start gap-2 rounded-lg border border-border bg-white px-3 py-2 text-sm shadow-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-border text-primary"
+                  checked={includeHolds}
+                  onChange={(e) => setIncludeHolds(e.target.checked)}
+                />
+                <span>
+                  <span className="font-medium text-text">Include HOLD events</span>
+                  <span className="mt-0.5 block text-xs text-text-muted">
+                    Off by default — placeholder holds stay hidden until you turn this on.
+                  </span>
+                </span>
+              </label>
             </div>
             <FilterMultiSelect
               compact
