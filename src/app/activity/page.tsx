@@ -36,6 +36,8 @@ import { useHydrated } from "@/hooks/useHydrated";
 import {
   Badge,
   Button,
+  Card,
+  CardBody,
   EmptyState,
   Input,
   Label,
@@ -153,6 +155,8 @@ export default function RecentlyScheduledPage() {
   const [litigationFamilyFilter, setLitigationFamilyFilter] =
     useState<LitigationFamilyFilter>("all");
   const [includeHolds, setIncludeHolds] = useState(false);
+  const [showFiltersDrawer, setShowFiltersDrawer] = useState(false);
+  const [showDateModal, setShowDateModal] = useState(false);
   const [creatorEmails, setCreatorEmails] = useState<string[]>([]);
   const [attorneyFilterIds, setAttorneyFilterIds] = useState<string[]>([]);
   const [eventKindFilters, setEventKindFilters] = useState<EventKind[]>([]);
@@ -308,6 +312,24 @@ export default function RecentlyScheduledPage() {
     contactById,
   ]);
 
+  const activeFilterCount =
+    (scope !== "litigation" ? 1 : 0) +
+    (includeHolds ? 1 : 0) +
+    (creatorEmails.length ? 1 : 0) +
+    (attorneyFilterIds.length ? 1 : 0) +
+    (eventKindFilters.length ? 1 : 0) +
+    (preset !== "7d" ? 1 : 0);
+
+  function clearAllFilters() {
+    setScope("litigation");
+    setLitigationFamilyFilter("all");
+    setIncludeHolds(false);
+    setCreatorEmails([]);
+    setAttorneyFilterIds([]);
+    setEventKindFilters([]);
+    setPreset("7d");
+  }
+
   const litCount = useMemo(
     () => filtered.filter(({ event }) => isLitigationScheduledEvent(event)).length,
     [filtered]
@@ -343,74 +365,66 @@ export default function RecentlyScheduledPage() {
         </Button>
       </div>
 
-      <div className="mt-4 space-y-3">
-        <div>
-          <Label className="text-xs">Show</Label>
-          <div
-            className="mt-1 flex flex-wrap gap-1 rounded-lg border border-border bg-surface-alt p-0.5"
-            role="group"
-            aria-label="Event scope"
-          >
-            {SCOPE_OPTIONS.map(({ value, label }) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={scope === value}
-                onClick={() => {
-                  setScope(value);
-                  if (value === "litigation") setEventKindFilters([]);
-                  else setLitigationFamilyFilter("all");
-                }}
-                className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                  scope === value
-                    ? "bg-white text-text shadow-sm"
-                    : "text-text-muted hover:text-text"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {scope === "litigation" && (
-            <div
-              className="mt-2 flex flex-wrap gap-1 rounded-lg border border-border bg-surface-alt p-0.5"
-              role="group"
-              aria-label="Litigation type"
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Input
+          className="min-w-72 flex-1"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search title, case, client, creator..."
+        />
+        <button
+          type="button"
+          onClick={() => setShowDateModal(true)}
+          className="rounded-xl border border-border bg-white px-3 py-2 text-sm font-medium shadow-sm transition hover:border-primary/40"
+          title="Date created range"
+        >
+          Created: {createdRange.label}
+        </button>
+        <Button variant="secondary" onClick={() => setShowFiltersDrawer(true)}>
+          Filters{activeFilterCount ? ` (${activeFilterCount})` : ""}
+        </Button>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <div
+          className="inline-flex rounded-lg border border-border bg-surface-alt p-0.5"
+          role="group"
+          aria-label="Event scope"
+        >
+          {SCOPE_OPTIONS.map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={scope === value}
+              onClick={() => {
+                setScope(value);
+                if (value === "litigation") setEventKindFilters([]);
+                else setLitigationFamilyFilter("all");
+              }}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
+                scope === value
+                  ? "bg-white text-text shadow-sm"
+                  : "text-text-muted hover:text-text"
+              }`}
             >
-              {LITIGATION_FAMILY_FILTERS.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={litigationFamilyFilter === value}
-                  onClick={() => setLitigationFamilyFilter(value)}
-                  className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                    litigationFamilyFilter === value
-                      ? "bg-white text-text shadow-sm"
-                      : "text-text-muted hover:text-text"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
+              {label}
+            </button>
+          ))}
         </div>
-
-        <div>
-          <Label className="text-xs">Created</Label>
+        {scope === "litigation" ? (
           <div
-            className="mt-1 flex flex-wrap gap-1 rounded-lg border border-border bg-surface-alt p-0.5"
+            className="inline-flex flex-wrap rounded-lg border border-border bg-surface-alt p-0.5"
             role="group"
-            aria-label="Created time range"
+            aria-label="Litigation type"
           >
-            {CREATED_PRESETS.map(({ value, label }) => (
+            {LITIGATION_FAMILY_FILTERS.map(({ value, label }) => (
               <button
                 key={value}
                 type="button"
-                aria-pressed={preset === value}
-                onClick={() => setPreset(value)}
-                className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                  preset === value
+                aria-pressed={litigationFamilyFilter === value}
+                onClick={() => setLitigationFamilyFilter(value)}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition sm:text-sm ${
+                  litigationFamilyFilter === value
                     ? "bg-white text-text shadow-sm"
                     : "text-text-muted hover:text-text"
                 }`}
@@ -419,89 +433,285 @@ export default function RecentlyScheduledPage() {
               </button>
             ))}
           </div>
+        ) : null}
+      </div>
+
+      {Boolean(
+        scope !== "litigation" ||
+          includeHolds ||
+          creatorEmails.length ||
+          attorneyFilterIds.length ||
+          eventKindFilters.length ||
+          preset !== "7d"
+      ) && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {scope !== "litigation" && (
+            <button
+              type="button"
+              onClick={() => setScope("litigation")}
+              className="rounded-full bg-surface-alt px-2.5 py-1 text-xs text-text"
+            >
+              All events ×
+            </button>
+          )}
+          {includeHolds && (
+            <button
+              type="button"
+              onClick={() => setIncludeHolds(false)}
+              className="rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-900"
+            >
+              Including holds ×
+            </button>
+          )}
+          {creatorEmails.map((email) => (
+            <button
+              key={`cr-${email}`}
+              type="button"
+              onClick={() => setCreatorEmails((prev) => prev.filter((x) => x !== email))}
+              className="rounded-full bg-surface-alt px-2.5 py-1 text-xs text-text"
+            >
+              By {creatorOptions.find((o) => o.id === email)?.label ?? creatorLabel(email)} ×
+            </button>
+          ))}
+          {attorneyFilterIds.map((id) => (
+            <button
+              key={`att-${id}`}
+              type="button"
+              onClick={() => setAttorneyFilterIds((prev) => prev.filter((x) => x !== id))}
+              className="rounded-full bg-surface-alt px-2.5 py-1 text-xs text-text"
+            >
+              {contactById.get(id)?.name ?? id} ×
+            </button>
+          ))}
+          {eventKindFilters.map((kind) => (
+            <button
+              key={`kind-${kind}`}
+              type="button"
+              onClick={() => setEventKindFilters((prev) => prev.filter((x) => x !== kind))}
+              className="rounded-full bg-surface-alt px-2.5 py-1 text-xs text-text"
+            >
+              {eventKindOptions.find((o) => o.id === kind)?.label ?? kind} ×
+            </button>
+          ))}
+          {preset !== "7d" && (
+            <button
+              type="button"
+              onClick={() => setPreset("7d")}
+              className="rounded-full bg-surface-alt px-2.5 py-1 text-xs text-text"
+            >
+              Created: {createdRange.label} ×
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={clearAllFilters}
+            className="text-xs font-medium text-primary hover:underline"
+          >
+            Clear all
+          </button>
         </div>
+      )}
 
-        {preset === "custom" && (
-          <div className="grid max-w-md grid-cols-2 gap-3">
-            <div>
-              <Label className="text-xs">From</Label>
-              <Input
-                type="date"
-                className="mt-1"
-                value={customStart}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (!v) return;
-                  setCustomStart(v);
-                  if (v > customEnd) setCustomEnd(v);
-                }}
-              />
-            </div>
-            <div>
-              <Label className="text-xs">To</Label>
-              <Input
-                type="date"
-                className="mt-1"
-                value={customEnd}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (!v) return;
-                  setCustomEnd(v < customStart ? customStart : v);
-                }}
-              />
-            </div>
+      {showDateModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/25"
+            onClick={() => setShowDateModal(false)}
+            aria-label="Close date picker"
+          />
+          <Card className="relative z-10 w-[min(92vw,420px)] rounded-2xl shadow-2xl">
+            <CardBody className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-semibold text-text">Date created</h3>
+                <button
+                  type="button"
+                  className="text-xs font-medium text-primary hover:underline"
+                  onClick={() => setPreset("7d")}
+                >
+                  Reset
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {CREATED_PRESETS.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={preset === value}
+                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                      preset === value
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border text-text-secondary hover:border-primary/40 hover:text-primary"
+                    }`}
+                    onClick={() => setPreset(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {preset === "custom" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label>From</Label>
+                    <Input
+                      type="date"
+                      className="mt-1.5"
+                      value={customStart}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (!v) return;
+                        setCustomStart(v);
+                        if (v > customEnd) setCustomEnd(v);
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <Label>To</Label>
+                    <Input
+                      type="date"
+                      className="mt-1.5"
+                      value={customEnd}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (!v) return;
+                        setCustomEnd(v < customStart ? customStart : v);
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="flex justify-end">
+                <Button type="button" onClick={() => setShowDateModal(false)}>
+                  Apply
+                </Button>
+              </div>
+            </CardBody>
+          </Card>
+        </div>
+      )}
+
+      <div
+        className={`fixed inset-0 z-40 transition ${
+          showFiltersDrawer ? "pointer-events-auto" : "pointer-events-none"
+        }`}
+      >
+        <button
+          type="button"
+          className={`absolute inset-0 bg-black/20 transition-opacity ${
+            showFiltersDrawer ? "opacity-100" : "opacity-0"
+          }`}
+          onClick={() => setShowFiltersDrawer(false)}
+          aria-label="Close filters"
+        />
+        <aside
+          className={`absolute right-0 top-0 flex h-full w-[min(92vw,400px)] flex-col border-l border-border bg-white shadow-2xl transition-transform duration-300 ${
+            showFiltersDrawer ? "translate-x-0" : "translate-x-full"
+          }`}
+        >
+          <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
+            <h3 className="text-lg font-semibold text-text">Filters</h3>
+            <button
+              type="button"
+              className="text-sm font-medium text-primary hover:underline"
+              onClick={clearAllFilters}
+            >
+              Clear all
+            </button>
           </div>
-        )}
-
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-          <FilterMultiSelect
-            compact
-            label="Created by"
-            options={creatorOptions}
-            selectedIds={creatorEmails}
-            onChange={setCreatorEmails}
-            placeholder="Anyone"
-          />
-          <FilterMultiSelect
-            compact
-            label="Attorney"
-            options={attorneyOptions}
-            selectedIds={attorneyFilterIds}
-            onChange={setAttorneyFilterIds}
-            placeholder="All attorneys"
-          />
-          <FilterMultiSelect
-            compact
-            label="Event type"
-            options={eventKindOptions}
-            selectedIds={eventKindFilters}
-            onChange={(ids) => {
-              setEventKindFilters(ids as EventKind[]);
-              if (ids.length) setScope("all");
-            }}
-            placeholder={scope === "litigation" ? "Litigation kinds (auto)" : "All types"}
-          />
-          <div>
-            <Label className="text-xs">Search</Label>
-            <Input
-              className="mt-1"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Title, case, creator…"
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3">
+            <div>
+              <Label className="text-xs">Show</Label>
+              <div
+                className="mt-1 flex rounded-lg border border-border bg-surface-alt p-0.5"
+                role="group"
+                aria-label="Event scope"
+              >
+                {SCOPE_OPTIONS.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={scope === value}
+                    onClick={() => {
+                      setScope(value);
+                      if (value === "litigation") setEventKindFilters([]);
+                      else setLitigationFamilyFilter("all");
+                    }}
+                    className={`flex-1 rounded-md px-2.5 py-1.5 text-sm font-medium transition ${
+                      scope === value
+                        ? "bg-white text-text shadow-sm"
+                        : "text-text-muted hover:text-text"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-text-muted">
+                Litigation = the actual depo / mediation / hearing / trial. Reminders, prep, and
+                deadlines are hidden.
+              </p>
+            </div>
+            <div>
+              <Label className="text-xs">Holds</Label>
+              <label className="mt-1 flex cursor-pointer items-start gap-2 rounded-lg border border-border bg-white px-3 py-2 text-sm shadow-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-border text-primary"
+                  checked={includeHolds}
+                  onChange={(e) => setIncludeHolds(e.target.checked)}
+                />
+                <span>
+                  <span className="font-medium text-text">Include HOLD events</span>
+                  <span className="mt-0.5 block text-xs text-text-muted">
+                    Off by default — placeholder holds stay hidden until you turn this on.
+                  </span>
+                </span>
+              </label>
+            </div>
+            <FilterMultiSelect
+              compact
+              label="Created by"
+              options={creatorOptions}
+              selectedIds={creatorEmails}
+              onChange={setCreatorEmails}
+              placeholder="Anyone"
             />
+            <FilterMultiSelect
+              compact
+              label="Attorneys"
+              options={attorneyOptions}
+              selectedIds={attorneyFilterIds}
+              onChange={setAttorneyFilterIds}
+              placeholder="Select attorneys"
+            />
+            <FilterMultiSelect
+              compact
+              label="Event types"
+              options={eventKindOptions}
+              selectedIds={eventKindFilters}
+              onChange={(ids) => {
+                setEventKindFilters(ids as EventKind[]);
+                if (ids.length) setScope("all");
+              }}
+              placeholder={scope === "litigation" ? "Litigation kinds (auto)" : "Select event types"}
+            />
+            <div>
+              <Label className="text-xs">Date created</Label>
+              <button
+                type="button"
+                onClick={() => setShowDateModal(true)}
+                className="mt-1 w-full rounded-lg border border-border bg-white px-2.5 py-1.5 text-left text-sm shadow-sm transition hover:border-primary/40"
+              >
+                {createdRange.label}
+              </button>
+            </div>
           </div>
-        </div>
-
-        <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-text-secondary">
-          <input
-            type="checkbox"
-            className="h-4 w-4 rounded border-border text-primary"
-            checked={includeHolds}
-            onChange={(e) => setIncludeHolds(e.target.checked)}
-          />
-          Include HOLD events
-          <span className="text-xs text-text-muted">(hidden by default)</span>
-        </label>
+          <div className="shrink-0 border-t border-border px-4 py-3">
+            <Button type="button" className="w-full" onClick={() => setShowFiltersDrawer(false)}>
+              Done
+            </Button>
+          </div>
+        </aside>
       </div>
 
       <p className="mt-4 text-sm text-text-muted">
