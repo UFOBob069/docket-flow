@@ -12,6 +12,13 @@ import {
   subscribeContacts,
   type EventWithCaseRow,
 } from "@/lib/supabase/repo";
+import { caseMatchesAssignedRole } from "@/lib/case-assigned-filter";
+import {
+  contactByIdMap,
+  inferParalegalContactId,
+  inferResponsibleAttorneyContactId,
+} from "@/lib/case-attorneys";
+import { hasContactRole } from "@/lib/contact-roles";
 import { CALENDAR_TIMEZONE } from "@/lib/event-factory";
 import {
   isLitigationScheduledEvent,
@@ -38,6 +45,15 @@ import {
 
 type CreatedPreset = "today" | "7d" | "30d" | "custom";
 type ScopeFilter = "litigation" | "all";
+type LitigationFamilyFilter = "all" | LitigationFamily;
+
+const LITIGATION_FAMILY_FILTERS: { value: LitigationFamilyFilter; label: string }[] = [
+  { value: "all", label: "All lit" },
+  { value: "deposition", label: "Depositions" },
+  { value: "mediation", label: "Mediations" },
+  { value: "hearing", label: "Hearings" },
+  { value: "trial", label: "Trials" },
+];
 
 const CREATED_PRESETS: { value: CreatedPreset; label: string }[] = [
   { value: "today", label: "Today" },
@@ -134,7 +150,11 @@ export default function RecentlyScheduledPage() {
   );
   const [customEnd, setCustomEnd] = useState(() => todayLocalYmd());
   const [scope, setScope] = useState<ScopeFilter>("litigation");
+  const [litigationFamilyFilter, setLitigationFamilyFilter] =
+    useState<LitigationFamilyFilter>("all");
+  const [includeHolds, setIncludeHolds] = useState(false);
   const [creatorEmails, setCreatorEmails] = useState<string[]>([]);
+  const [attorneyFilterIds, setAttorneyFilterIds] = useState<string[]>([]);
   const [eventKindFilters, setEventKindFilters] = useState<EventKind[]>([]);
   const [search, setSearch] = useState("");
 
@@ -227,6 +247,17 @@ export default function RecentlyScheduledPage() {
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [contacts, rows]);
 
+  const contactById = useMemo(() => contactByIdMap(contacts), [contacts]);
+
+  const attorneyOptions = useMemo(
+    () =>
+      contacts
+        .filter((c) => hasContactRole(c, "attorney"))
+        .map((c) => ({ id: c.id, label: c.name }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    [contacts]
+  );
+
   const eventKindOptions = useMemo(
     () =>
       EVENT_KIND_FILTER_OPTIONS.filter((o) => o.value !== "").map((o) => ({
@@ -242,11 +273,16 @@ export default function RecentlyScheduledPage() {
     const kinds = new Set(eventKindFilters);
     return rows.filter(({ event, case: c }) => {
       if (scope === "litigation" && !isLitigationScheduledEvent(event)) return false;
+      if (scope === "litigation" && litigationFamilyFilter !== "all") {
+        if (litigationFamilyFromEvent(event) !== litigationFamilyFilter) return false;
+      }
+      if (!includeHolds && titleLooksLikeHold(event.title)) return false;
       if (kinds.size && (!event.eventKind || !kinds.has(event.eventKind))) return false;
       if (creators.size) {
         const email = event.createdByEmail?.trim().toLowerCase() ?? "";
         if (!creators.has(email)) return false;
       }
+      if (!caseMatchesAssignedRole(c, attorneyFilterIds, "attorney", contactById)) return false;
       if (!q) return true;
       const hay = [
         event.title,
@@ -260,7 +296,17 @@ export default function RecentlyScheduledPage() {
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [rows, search, creatorEmails, scope, eventKindFilters]);
+  }, [
+    rows,
+    search,
+    creatorEmails,
+    attorneyFilterIds,
+    scope,
+    litigationFamilyFilter,
+    includeHolds,
+    eventKindFilters,
+    contactById,
+  ]);
 
   const litCount = useMemo(
     () => filtered.filter(({ event }) => isLitigationScheduledEvent(event)).length,
@@ -288,7 +334,8 @@ export default function RecentlyScheduledPage() {
           </h1>
           <p className="mt-1 text-sm text-text-muted">
             Who scheduled what, by date created. Litigation view is depo / mediation / hearing /
-            trial — reminders, prep, and deadlines are hidden. HOLD rows are shaded.
+            trial — reminders, prep, and deadlines are hidden. HOLD events are hidden unless you
+            include them (then shaded).
           </p>
         </div>
         <Button variant="secondary" onClick={() => void loadRows()} disabled={refreshing}>
@@ -312,6 +359,7 @@ export default function RecentlyScheduledPage() {
                 onClick={() => {
                   setScope(value);
                   if (value === "litigation") setEventKindFilters([]);
+                  else setLitigationFamilyFilter("all");
                 }}
                 className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
                   scope === value
@@ -323,6 +371,29 @@ export default function RecentlyScheduledPage() {
               </button>
             ))}
           </div>
+          {scope === "litigation" && (
+            <div
+              className="mt-2 flex flex-wrap gap-1 rounded-lg border border-border bg-surface-alt p-0.5"
+              role="group"
+              aria-label="Litigation type"
+            >
+              {LITIGATION_FAMILY_FILTERS.map(({ value, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={litigationFamilyFilter === value}
+                  onClick={() => setLitigationFamilyFilter(value)}
+                  className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
+                    litigationFamilyFilter === value
+                      ? "bg-white text-text shadow-sm"
+                      : "text-text-muted hover:text-text"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div>
@@ -382,7 +453,7 @@ export default function RecentlyScheduledPage() {
           </div>
         )}
 
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
           <FilterMultiSelect
             compact
             label="Created by"
@@ -390,6 +461,14 @@ export default function RecentlyScheduledPage() {
             selectedIds={creatorEmails}
             onChange={setCreatorEmails}
             placeholder="Anyone"
+          />
+          <FilterMultiSelect
+            compact
+            label="Attorney"
+            options={attorneyOptions}
+            selectedIds={attorneyFilterIds}
+            onChange={setAttorneyFilterIds}
+            placeholder="All attorneys"
           />
           <FilterMultiSelect
             compact
@@ -412,6 +491,17 @@ export default function RecentlyScheduledPage() {
             />
           </div>
         </div>
+
+        <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-text-secondary">
+          <input
+            type="checkbox"
+            className="h-4 w-4 rounded border-border text-primary"
+            checked={includeHolds}
+            onChange={(e) => setIncludeHolds(e.target.checked)}
+          />
+          Include HOLD events
+          <span className="text-xs text-text-muted">(hidden by default)</span>
+        </label>
       </div>
 
       <p className="mt-4 text-sm text-text-muted">
@@ -424,6 +514,8 @@ export default function RecentlyScheduledPage() {
             {filtered.length} event{filtered.length !== 1 ? "s" : ""} · {createdRange.label}
             {scope === "litigation" ? ` · ${litCount} litigation` : ""}
             {creatorEmails.length ? ` · ${creatorEmails.length} creator` : ""}
+            {attorneyFilterIds.length ? ` · ${attorneyFilterIds.length} attorney` : ""}
+            {includeHolds ? "" : " · HOLDs hidden"}
           </>
         )}
       </p>
@@ -455,6 +547,8 @@ export default function RecentlyScheduledPage() {
                 <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Type</th>
                 <th className="min-w-[14rem] px-3 py-2.5 font-semibold">Event</th>
                 <th className="min-w-[10rem] px-3 py-2.5 font-semibold">Case</th>
+                <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Attorney</th>
+                <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Paralegal</th>
                 <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Event date</th>
               </tr>
             </thead>
@@ -463,6 +557,16 @@ export default function RecentlyScheduledPage() {
                 const family = litigationFamilyFromEvent(event);
                 const lit = family != null;
                 const hold = titleLooksLikeHold(event.title);
+                const attId = inferResponsibleAttorneyContactId(
+                  { responsibleAttorneyContactId: null, assignedContactIds: c.assignedContactIds },
+                  contactById
+                );
+                const parId = inferParalegalContactId(
+                  { assignedContactIds: c.assignedContactIds },
+                  contactById
+                );
+                const att = attId ? contactById.get(attId) : undefined;
+                const par = parId ? contactById.get(parId) : undefined;
                 return (
                   <tr
                     key={event.id}
@@ -517,6 +621,12 @@ export default function RecentlyScheduledPage() {
                       >
                         {c.name}
                       </Link>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 align-top font-medium text-text">
+                      {att?.name ?? "—"}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 align-top text-text-secondary">
+                      {par?.name ?? "—"}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5 align-top text-text-secondary">
                       {formatEventWhen(event.date, event.startDateTime)}
