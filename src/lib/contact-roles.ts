@@ -4,6 +4,7 @@ export const CONTACT_CAPABILITY_ROLES: ContactRole[] = [
   "attorney",
   "paralegal",
   "legal_assistant",
+  "intake",
   "other",
 ];
 

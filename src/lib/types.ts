@@ -88,7 +88,7 @@ export type EventKind =
   | "trial_deposition"
   | "client_call";
 
-export type ContactRole = "attorney" | "paralegal" | "legal_assistant" | "other";
+export type ContactRole = "attorney" | "paralegal" | "legal_assistant" | "intake" | "other";
 
 /** Who gets Google calendar copies of firm-synced events for this contact. */
 export type TeamCalendarScope = "assigned_cases" | "all_firm_events";

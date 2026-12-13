@@ -63,13 +63,15 @@ const roleLabel: Record<ContactRole, string> = {
   attorney: "Attorney",
   paralegal: "Paralegal",
   legal_assistant: "Legal Assistant",
+  intake: "Intake",
   other: "Other",
 };
 
-const roleBadge: Record<ContactRole, "primary" | "success" | "pink" | "default"> = {
+const roleBadge: Record<ContactRole, "primary" | "success" | "pink" | "warning" | "default"> = {
   attorney: "primary",
   paralegal: "success",
   legal_assistant: "pink",
+  intake: "warning",
   other: "default",
 };
 
