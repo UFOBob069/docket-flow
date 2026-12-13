@@ -159,8 +159,8 @@ export default function NewCasePage() {
     const cl = formatClientDisplayName(first, last);
     const dob = dateOfBirth.trim();
     const doi = dateOfIncident.trim();
-    if (!cn || !first || !last || !dob || !doi) {
-      setErr("Case number, client first name, last name, date of birth, and date of incident are required.");
+    if (!cn || !first || !last || !doi) {
+      setErr("Case number, client first name, last name, and date of incident are required.");
       return;
     }
     if (!clientAlreadyInQuo) {
@@ -173,8 +173,12 @@ export default function NewCasePage() {
       setErr("Enter a valid US client phone number (10 digits).");
       return;
     }
-    if (!parseDisplayDate(dob) || !parseDisplayDate(doi)) {
-      setErr("Enter valid dates of birth and incident (mm/dd/yyyy).");
+    if (!parseDisplayDate(doi)) {
+      setErr("Enter a valid date of incident (mm/dd/yyyy).");
+      return;
+    }
+    if (dob && !parseDisplayDate(dob)) {
+      setErr("Enter a valid date of birth (mm/dd/yyyy), or leave it blank.");
       return;
     }
     if (!isValidNumericCaseNumber(cn)) {
@@ -267,7 +271,7 @@ export default function NewCasePage() {
         clientCountry: clientCountry.trim() || null,
         caseNumber: cn,
         causeNumber: cn,
-        dateOfBirth: dob,
+        dateOfBirth: dob || null,
         dateOfIncident: doi,
         notes: notes.trim() || null,
         caseType,
@@ -620,13 +624,13 @@ export default function NewCasePage() {
               <p className="mt-1 text-xs text-text-muted">Optional — if the client also speaks English or Spanish.</p>
             </div>
             <div>
-              <Label required>Date of birth</Label>
+              <Label>Date of birth</Label>
               <DateInput
                 className="mt-1.5"
                 value={dateOfBirth}
                 onChange={setDateOfBirth}
-                required
               />
+              <p className="mt-1 text-xs text-text-muted">Optional — can be added later on the case.</p>
             </div>
             <div>
               <Label required>Date of incident</Label>

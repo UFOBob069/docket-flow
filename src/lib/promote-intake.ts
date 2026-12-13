@@ -68,9 +68,12 @@ export async function executePromoteIntakeToCase(
 
   const dob = (body.dateOfBirth ?? prefill.dateOfBirth).trim();
   const doi = (body.dateOfIncident ?? prefill.dateOfIncident).trim();
-  if (!dob || !doi) throw new Error("Date of birth and date of incident are required.");
-  if (!parseDisplayDate(dob) || !parseDisplayDate(doi)) {
-    throw new Error("Enter valid dates of birth and incident.");
+  if (!doi) throw new Error("Date of incident is required.");
+  if (!parseDisplayDate(doi)) {
+    throw new Error("Enter a valid date of incident.");
+  }
+  if (dob && !parseDisplayDate(dob)) {
+    throw new Error("Enter a valid date of birth.");
   }
 
   let phoneE164: string | null = null;
@@ -127,7 +130,7 @@ export async function executePromoteIntakeToCase(
     clientCountry: body.clientCountry?.trim() || null,
     caseNumber: cn,
     causeNumber: cn,
-    dateOfBirth: normalizeIntakeDateYmd(dob) ?? dob,
+    dateOfBirth: dob ? (normalizeIntakeDateYmd(dob) ?? dob) : null,
     dateOfIncident: normalizeIntakeDateYmd(doi) ?? doi,
     notes: (body.notes ?? prefill.notes).trim() || null,
     caseType: body.caseType,

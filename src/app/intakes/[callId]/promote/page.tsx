@@ -419,8 +419,9 @@ export default function PromoteIntakePage() {
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <Label required>Date of birth</Label>
-                <DateInput className="mt-1.5" value={dateOfBirth} onChange={setDateOfBirth} required />
+                <Label>Date of birth</Label>
+                <DateInput className="mt-1.5" value={dateOfBirth} onChange={setDateOfBirth} />
+                <p className="mt-1 text-xs text-text-muted">Optional — can be added later on the case.</p>
               </div>
               <div>
                 <Label required>Date of incident</Label>
