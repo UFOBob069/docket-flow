@@ -7,6 +7,7 @@ import {
   splitIntakeClientName,
 } from "@/lib/intake-promote";
 import { normalizeUsPhoneToE164 } from "@/lib/phone-format";
+import { linkLeadToPromotedCase, loadPromoteLeadChoice } from "@/lib/promote-lead-link";
 import {
   fetchIntakeByCallId,
   linkIntakeToCase,
@@ -156,6 +157,19 @@ export async function importIntakeIntoCase(
   if (!intake.case_id) {
     await linkIntakeToCase(supabase, intake.call_id, caseId);
     linked = true;
+  }
+
+  const leadChoice = await loadPromoteLeadChoice(supabase, {
+    callId: intake.call_id,
+    phone: intake.phone,
+  });
+  if (leadChoice.kind === "matched" && caseRecord.caseNumber?.trim()) {
+    await linkLeadToPromotedCase(supabase, {
+      leadId: leadChoice.lead.id,
+      caseId,
+      caseNumber: caseRecord.caseNumber.trim(),
+      callId: intake.call_id,
+    });
   }
 
   const bits: string[] = [];

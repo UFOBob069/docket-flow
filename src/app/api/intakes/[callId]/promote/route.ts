@@ -41,9 +41,10 @@ export async function POST(req: Request, context: RouteContext): Promise<Respons
     return NextResponse.json({ ok: true, caseId, caseUrl: `${appBaseUrl()}/cases/${caseId}` });
   } catch (e) {
     const status = (e as Error & { status?: number }).status;
+    const message = e instanceof Error ? e.message : "Promote failed";
+    if (status === 400) return NextResponse.json({ error: message }, { status: 400 });
     if (status === 404) return NextResponse.json({ error: "Intake not found" }, { status: 404 });
     if (status === 409) return NextResponse.json({ error: "Intake already promoted" }, { status: 409 });
-    const message = e instanceof Error ? e.message : "Promote failed";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

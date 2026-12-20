@@ -16,6 +16,7 @@ import { normalizeUsPhoneToE164 } from "@/lib/phone-format";
 import { DEFAULT_REMINDERS } from "@/lib/reminder-presets";
 import { adjustSolWeekendToFriday, statuteLimitDateIsoForCalendar } from "@/lib/sol";
 import { appBaseUrl } from "@/lib/slack-activity";
+import { linkLeadToPromotedCase, resolveLeadForPromote } from "@/lib/promote-lead-link";
 import {
   fetchIntakeByCallId,
   linkIntakeToCase,
@@ -90,6 +91,12 @@ export async function executePromoteIntakeToCase(
 
   const existing = await findCaseByCaseNumber(supabase, cn);
   if (existing) throw new Error(`Case number ${cn} already exists.`);
+
+  const lead = await resolveLeadForPromote(
+    supabase,
+    { callId, phone: phoneE164 ?? intake.phone },
+    { leadId: body.leadId, noLead: body.noLead === true },
+  );
 
   const contactById = new Map(contacts.map((c) => [c.id, c]));
   const extraIds = (body.extraAssigneeIds ?? []).filter(
@@ -206,6 +213,15 @@ export async function executePromoteIntakeToCase(
   }
 
   await linkIntakeToCase(supabase, callId, caseId);
+
+  if (lead) {
+    await linkLeadToPromotedCase(supabase, {
+      leadId: lead.id,
+      caseId,
+      caseNumber: cn,
+      callId,
+    });
+  }
 
   await logActivity(supabase, user.id, {
     caseId,

@@ -12,6 +12,7 @@ import { formatUsPhoneDisplay } from "@/lib/phone-format";
 import { quoContactDisplayLabel } from "@/lib/client-name";
 import { intakePrefillForPromote } from "@/lib/intake-promote";
 import type { IntakeFlat, IntakePromoteBody } from "@/lib/intake-types";
+import { promoteLeadLabel, type PromoteLead } from "@/lib/promote-lead-match";
 import { subscribeContacts } from "@/lib/supabase/repo";
 import { adjustSolWeekendToFriday, statuteLimitDateIsoForCalendar } from "@/lib/sol";
 import { DEFAULT_REMINDERS } from "@/lib/reminder-presets";
@@ -74,6 +75,12 @@ export default function PromoteIntakePage() {
   ]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [leadId, setLeadId] = useState("");
+  const [noLead, setNoLead] = useState(false);
+  const [leadNeedsSelection, setLeadNeedsSelection] = useState(false);
+  const [leadCandidates, setLeadCandidates] = useState<PromoteLead[]>([]);
+  const [leadSearch, setLeadSearch] = useState("");
+  const [leadMatchReason, setLeadMatchReason] = useState<"intake" | "phone" | null>(null);
 
   useEffect(() => {
     if (!supabaseReady || loading || !user) return;
@@ -103,6 +110,23 @@ export default function PromoteIntakePage() {
         setInjuries(pre.injuries);
         setCaseDescription(pre.caseDescription);
         if (pre.clientPhone.trim()) setClientAlreadyInQuo("no");
+        const leads = await api.get<{
+          kind: "matched" | "choose";
+          lead?: PromoteLead;
+          reason?: "intake" | "phone";
+          candidates: PromoteLead[];
+        }>(`/api/intakes/${encodeURIComponent(callId)}/promote-leads`);
+        setLeadCandidates(leads.candidates ?? []);
+        if (leads.kind === "matched" && leads.lead) {
+          setLeadId(leads.lead.id);
+          setLeadNeedsSelection(false);
+          setLeadMatchReason(leads.reason ?? null);
+          setNoLead(false);
+        } else {
+          setLeadId("");
+          setLeadNeedsSelection(true);
+          setLeadMatchReason(null);
+        }
       } catch (e) {
         setErr(e instanceof Error ? e.message : "Failed to load intake");
       }
@@ -116,6 +140,27 @@ export default function PromoteIntakePage() {
     }
     setSolDate(statuteLimitDateIsoForCalendar(dateOfIncident, 2));
   }, [dateOfIncident]);
+
+  useEffect(() => {
+    const q = leadSearch.trim();
+    if (!api.ready || q.length < 2) return;
+    const handle = window.setTimeout(() => {
+      void api
+        .get<{ candidates: PromoteLead[] }>(
+          `/api/intakes/${encodeURIComponent(callId)}/promote-leads?q=${encodeURIComponent(q)}`,
+        )
+        .then((result) => {
+          setLeadCandidates((current) => {
+            const seen = new Set(current.map((lead) => lead.id));
+            return [...current, ...result.candidates.filter((lead) => !seen.has(lead.id))];
+          });
+        })
+        .catch((e: unknown) => {
+          setErr(e instanceof Error ? e.message : "Lead search failed");
+        });
+    }, 250);
+    return () => window.clearTimeout(handle);
+  }, [api.get, api.ready, callId, leadSearch]);
 
   useEffect(() => {
     if (!loading && supabaseReady && !user) router.replace("/login");
@@ -154,6 +199,10 @@ export default function PromoteIntakePage() {
       setErr("Indicate whether this client is already in Quo.");
       return;
     }
+    if (!noLead && !leadId) {
+      setErr("Select the intake lead for this case.");
+      return;
+    }
 
     const body: IntakePromoteBody = {
       caseNumber: cn,
@@ -181,6 +230,8 @@ export default function PromoteIntakePage() {
       caseDescription,
       solDate: adjustSolWeekendToFriday(solDate || statuteLimitDateIsoForCalendar(dateOfIncident, 2)),
       solRemindersMinutes,
+      leadId: noLead ? null : leadId,
+      noLead,
     };
 
     setBusy(true);
@@ -246,6 +297,63 @@ export default function PromoteIntakePage() {
                 {err}
               </p>
             )}
+            <div>
+              <Label required>Intake lead</Label>
+              {leadId && !leadNeedsSelection ? (
+                <p className="mt-1.5 text-sm text-text">
+                  {promoteLeadLabel(
+                    leadCandidates.find((lead) => lead.id === leadId) ?? {
+                      id: leadId,
+                      name: "Selected lead",
+                      phone: "",
+                      intakeCallId: null,
+                      caseId: null,
+                      caseNumber: null,
+                      signed: false,
+                      signedOn: null,
+                      status: null,
+                    },
+                  )}
+                  {leadMatchReason === "phone" ? " — matched by phone" : ""}
+                  {leadMatchReason === "intake" ? " — matched to this intake" : ""}
+                </p>
+              ) : (
+                <p className="mt-1.5 text-sm text-text-muted">
+                  This intake is not tied to one lead. Select the signed lead so the case number is saved on it.
+                </p>
+              )}
+              <Select
+                className="mt-1.5"
+                value={noLead ? "__none__" : leadId}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  if (value === "__none__") {
+                    setNoLead(true);
+                    setLeadId("");
+                    setLeadNeedsSelection(false);
+                    return;
+                  }
+                  setNoLead(false);
+                  setLeadId(value);
+                  setLeadNeedsSelection(!value);
+                }}
+                required={!noLead}
+              >
+                <option value="">Select a lead…</option>
+                {leadCandidates.map((lead) => (
+                  <option key={lead.id} value={lead.id}>
+                    {promoteLeadLabel(lead)}
+                  </option>
+                ))}
+                <option value="__none__">No intake lead for this case</option>
+              </Select>
+              <Input
+                className="mt-2"
+                value={leadSearch}
+                placeholder="Search leads by name or phone"
+                onChange={(e) => setLeadSearch(e.target.value)}
+              />
+            </div>
             <div>
               <Label required>Case number</Label>
               <Input

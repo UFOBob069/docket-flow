@@ -130,4 +130,8 @@ export type IntakePromoteBody = {
   caseDescription?: string;
   solDate?: string;
   solRemindersMinutes?: number[];
+  /** Lead to stamp with this case. Required unless noLead is true. */
+  leadId?: string | null;
+  /** True when the person promoting confirmed there is no intake lead. */
+  noLead?: boolean;
 };
